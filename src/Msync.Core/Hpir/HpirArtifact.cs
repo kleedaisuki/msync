@@ -8,6 +8,7 @@ public static partial class HpirArtifact
     // Execution expects a producer-authored image; wire checks are not a proof of guest memory safety.
     private static ReadOnlySpan<byte> Magic => "MSHPIR\0"u8;
     public const ushort FormatVersion = 8;
+    private const string ReadErrorCode = "E0401";
 
     public static bool HasMagic(ReadOnlySpan<byte> bytes) => bytes.StartsWith(Magic);
 
@@ -85,7 +86,7 @@ public static partial class HpirArtifact
     {
         try
         {
-            using var reader = new ImageReader(stream);
+            using var reader = new ImageReader(stream, trace);
             if (!reader.ReadBytes(Magic.Length).AsSpan().SequenceEqual(Magic))
                 throw new MsyncException("Not an HPIR image");
             ushort version = reader.ReadUInt16();
@@ -129,7 +130,8 @@ public static partial class HpirArtifact
         }
         catch (Exception error) when (error is IOException or FormatException or OverflowException)
         {
-            throw new MsyncException($"Invalid HPIR image: {error.Message}", inner: error);
+            throw new MsyncException($"Invalid HPIR image: {error.Message}", inner: error)
+            { DiagnosticCode = ReadErrorCode };
         }
     }
 
@@ -185,8 +187,7 @@ public static partial class HpirArtifact
         int frame = reader.ReadInt32();
         var result = (HpirWidth)reader.ReadByte();
         var parameters = ReadArray(reader, static input => new HpirParameter(input.ReadInt32(), (HpirWidth)input.ReadByte()), 5);
-        var instructions = ReadArray(reader, static input => new HpirInstruction((HpirOp)input.ReadByte(), input.ReadInt32(),
-            input.ReadInt32(), input.ReadInt32(), input.ReadInt64()), 21);
+        var instructions = ReadInstructions(reader);
         var calls = ReadArray(reader, static input => new HpirCall(input.ReadInt32(), ReadArray(input, static body => body.ReadInt32(), 4)), 8);
         var sources = ReadArray(reader, static input => new HpirSource(input.ReadInt32(),
             new(ReadText(input), input.ReadInt32(), input.ReadInt32())), 16);
@@ -207,23 +208,22 @@ public static partial class HpirArtifact
 
     private static T[] ReadArray<T>(ImageReader reader, Func<ImageReader, T> read, int itemBytes)
     {
-        int count = reader.ReadInt32();
-        if (count < 0) throw new MsyncException("Negative HPIR image table length");
+        int count = reader.ReadTableCount(itemBytes);
         if (count == 0) return [];
-        if (reader.Bounded)
-        {
-            if (count > reader.Remaining / itemBytes)
-                throw new MsyncException("HPIR image table length exceeds remaining data");
-            var items = new T[count];
-            for (int index = 0; index < count; ++index) items[index] = read(reader);
-            return items;
-        }
+        if (!reader.Bounded) return ReadStreamingArray(reader, read, count);
+        var items = new T[count];
+        for (int index = 0; index < count; ++index) items[index] = read(reader);
+        return items;
+    }
+
+    private static T[] ReadStreamingArray<T>(ImageReader reader, Func<ImageReader, T> read, int count)
+    {
         var decoded = new List<T>();
         for (int index = 0; index < count; ++index) decoded.Add(read(reader));
         return decoded.ToArray();
     }
 
-    private sealed class ImageReader(Stream stream) : BinaryReader(stream, Encoding.UTF8, leaveOpen: true)
+    private sealed class ImageReader(Stream stream, CompilationTrace? trace) : BinaryReader(stream, Encoding.UTF8, leaveOpen: true)
     {
         // FileStream.Length may query the kernel. All table bounds in this
         // decode use the same extent; ReadExactly and the final end check
@@ -232,6 +232,46 @@ public static partial class HpirArtifact
 
         internal bool Bounded => extent.HasValue;
         internal long Remaining => extent.GetValueOrDefault() - BaseStream.Position;
+        private long instructions, blocks, streamingTables;
+
+        internal int ReadTableCount(int itemBytes)
+        {
+            int count = ReadInt32();
+            if (count < 0) throw ImageTableError("Negative HPIR image table length");
+            if (count != 0 && Bounded && count > Remaining / itemBytes)
+                throw ImageTableError("HPIR image table length exceeds remaining data");
+            return count;
+        }
+
+        private MsyncException ImageTableError(string message)
+        {
+            if (trace is not null && Bounded) trace.Metric("decode.table_count_end_offset", BaseStream.Position);
+            return new(message) { DiagnosticCode = ReadErrorCode };
+        }
+
+        internal void ObserveInstructionBlock(int count)
+        {
+            if (trace is null) return;
+            ++blocks;
+            instructions += count;
+        }
+
+        internal void ObserveStreamingInstructionTable()
+        {
+            if (trace is not null) ++streamingTables;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && trace is not null)
+            {
+                trace.Metric("decode.instruction_blocks", blocks);
+                trace.Metric("decode.block_instructions", instructions);
+                trace.Metric("decode.block_bytes", instructions * InstructionBytes);
+                trace.Metric("decode.streaming_instruction_tables", streamingTables);
+            }
+            base.Dispose(disposing);
+        }
     }
 
 }

@@ -14,6 +14,27 @@ internal sealed class LanguageServerObservation(TelemetrySession session)
     private sealed record Pending(TelemetrySpan Span, long Received, long Dispatched);
     private readonly Dictionary<string, Pending> requests = new(StringComparer.Ordinal);
 
+    internal TelemetrySpan? BeginTransport(string stage, JsonNode message)
+    {
+        string? parent = message["id"] is { } id && requests.TryGetValue(id.ToJsonString(), out var request)
+            ? request.Span.Id : null;
+        var span = session.Begin("lsp.transport." + stage, TelemetryLevel.Phases, parent ?? TelemetrySession.RootId);
+        if (message["method"] is { } method) span?.SetAttribute("lsp.method", method.GetValue<string>());
+        return span;
+    }
+
+    internal string? RequestParent(JsonNode id) =>
+        requests.TryGetValue(id.ToJsonString(), out var request) ? request.Span.Id : null;
+
+    internal TelemetrySpan? BeginCompletion(string? parent, string uri, EditorDocument document)
+    {
+        var span = session.Begin("lsp.completion", TelemetryLevel.Phases, parent ?? TelemetrySession.RootId);
+        if (span is not null) SetDocument(span, uri);
+        span?.SetMetric("document.generation", document.Generation);
+        span?.SetMetric("document.utf16_units", document.Source.Text.Length);
+        return span;
+    }
+
     internal void BeginRequest(JsonNode id, string method, JsonElement parameters, long received)
     {
         string key = id.ToJsonString();

@@ -14,6 +14,40 @@ internal sealed class EditorPrefixChanged : Exception;
 internal sealed class EditorPrefix(string text, int statementCount, BoundProgram bound,
     SemanticContext facts, SemanticInstanceCache instances, EditorAnalysis projection)
 {
+    internal sealed record Seed(BoundProgram Bound, SemanticContext Facts, SemanticInstanceCache Instances);
+
+    internal static Seed? Capture(BoundProgram bound, SemanticAnalyzer analyzer,
+        SemanticInstanceCache instances, CompilationTrace? trace) => trace?.Detail is not { } detail
+            ? CaptureCore(bound, analyzer, instances, null)
+            : detail.MeasureDetailed("editor.prefix.capture", (bound, analyzer, instances, detail),
+                static state => CaptureCore(state.bound, state.analyzer, state.instances, state.detail));
+
+    private static Seed? CaptureCore(BoundProgram bound, SemanticAnalyzer analyzer,
+        SemanticInstanceCache instances, CompilationTrace? trace)
+    {
+        SemanticContext final = analyzer.FinalState;
+        string? rejected = bound.Diagnostics.Count != 0 ? "diagnostic"
+            : bound.WrittenLocations.Count != 0 ? "written_location"
+            : bound.StandardLocations.Count != 0 ? "standard_dependency"
+            : bound.NextSingleton != 0 ? "singleton"
+            : analyzer.InspectedInvocationGraph ? "invocation_graph"
+            : final.Returns.Count != 0 ? "return"
+            : final.CellWrites.Count != 0 || final.FieldWrites.Count != 0 || final.IndexedWrites.Count != 0 ? "write"
+            : bound.Hir.Types[bound.Hir.Functions[bound.Entry.Value].Result.Value].RuntimeType.Kind == TypeKind.Never ? "never" : null;
+        if (rejected is not null)
+        {
+            trace?.Metric("prefix.seed.rejected." + rejected, 1);
+            return null;
+        }
+        SemanticContext facts = final.QueryFork();
+        facts.DetachFacts();
+        trace?.Metric("prefix.seed.retained", 1);
+        trace?.Metric("prefix.seed.templates", bound.Templates.Count);
+        trace?.Metric("prefix.seed.hir_nodes", bound.Hir.Nodes.Count);
+        trace?.Metric("prefix.seed.locations", bound.Hir.Locations.Count);
+        return new(bound, facts, instances);
+    }
+
     internal static bool Independent(Document document)
     {
         return document.Statements.All(IndependentNode);
@@ -27,7 +61,8 @@ internal sealed class EditorPrefix(string text, int statementCount, BoundProgram
     }
 
     internal static EditorPrefix? Create(string previous, EditorParseResult old, string source,
-        EditorParseResult parsed, string sourceName, CancellationToken cancellationToken, CompilationTrace? trace = null)
+        EditorParseResult parsed, string sourceName, CancellationToken cancellationToken, CompilationTrace? trace = null,
+        Seed? seed = null, EditorAnalysis? projection = null)
     {
         if (old.Error is not null || !Independent(parsed.Document)) return null;
         int matching = 0;
@@ -45,6 +80,15 @@ internal sealed class EditorPrefix(string text, int statementCount, BoundProgram
         string prefixText = source[..end];
         // Inter-statement comments and trivia can affect declaration help.
         if (!previous.AsSpan().StartsWith(prefixText, StringComparison.Ordinal)) return null;
+        trace?.Metric("prefix.statements", matching);
+        if (seed is not null && projection is not null && matching == old.Document.Statements.Count)
+        {
+            // The analyzed document differs from this cut only in trailing trivia.
+            // Join delegates every position at or after the cut to the new suffix.
+            trace?.Metric("prefix.reused_revision", 1);
+            return new(prefixText, matching, seed.Bound, seed.Facts, seed.Instances, projection);
+        }
+        trace?.Metric("prefix.rebuilt_revision", 1);
         var prefix = Slice(parsed, 0, matching, 0, end, keepError: false);
         var bound = Compiler.Bind(new SourceBinder(observations: true, editorMode: true, cancellationToken: cancellationToken),
             prefixText, sourceName, prefix.Document, trace);
@@ -55,16 +99,11 @@ internal sealed class EditorPrefix(string text, int statementCount, BoundProgram
         var analyzer = new SemanticAnalyzer(bound, observations, instances) { Trace = trace?.Detail };
         try { analyzer.AnalyzeForEditor(); }
         catch (CompileException) { return null; }
-        SemanticContext final = analyzer.FinalState;
-        if (analyzer.InspectedInvocationGraph || final.Returns.Count != 0
-            || final.CellWrites.Count != 0 || final.FieldWrites.Count != 0 || final.IndexedWrites.Count != 0
-            || bound.Hir.Types[bound.Hir.Functions[bound.Entry.Value].Result.Value].RuntimeType.Kind == TypeKind.Never)
-            return null;
-        EditorAnalysis projection = EditorCompiler.ProjectSemantic(prefixText, sourceName, prefix,
+        Seed? captured = Capture(bound, analyzer, instances, trace);
+        if (captured is null) return null;
+        EditorAnalysis prefixProjection = EditorCompiler.ProjectSemantic(prefixText, sourceName, prefix,
             new(observations.Freeze(), null));
-        SemanticContext facts = final.QueryFork();
-        facts.DetachFacts();
-        return new(prefixText, matching, bound, facts, instances, projection);
+        return new(prefixText, matching, bound, captured.Facts, instances, prefixProjection);
     }
 
     internal bool Matches(string source, EditorParseResult parsed) =>
@@ -78,19 +117,32 @@ internal sealed class EditorPrefix(string text, int statementCount, BoundProgram
     {
         var suffix = Slice(parsed, statementCount, parsed.Document.Statements.Count - statementCount,
             text.Length, source.Length, keepError: true);
-        if (!Independent(suffix.Document)) return null;
+        trace?.Metric("prefix.suffix_statements", suffix.Document.Statements.Count);
+        if (!Independent(suffix.Document))
+        {
+            trace?.Metric("prefix.rejected.dependent_suffix", 1);
+            return null;
+        }
         using var transaction = bound.Hir.BeginTransaction();
         using var additions = instances.BeginAdditions();
         var appended = Compiler.Bind(new SourceBinder(bound, observations: true, editorMode: true, appendDocument: true,
             cancellationToken: cancellationToken), source, sourceName, suffix.Document, trace);
         if (appended.WrittenLocations.Count != 0 || appended.StandardLocations.Count != 0
-            || appended.NextSingleton != 0) return null;
+            || appended.NextSingleton != 0)
+        {
+            trace?.Metric("prefix.rejected.bound_dependency", 1);
+            return null;
+        }
         var observations = new SemanticObservationBuilder(appended, cancellationToken);
         var analyzer = new SemanticAnalyzer(appended, observations, instances,
             reusedEditorTemplates: bound.Templates.Count) { Trace = trace?.Detail };
         SourceDiagnostic? diagnostic = appended.Diagnostics.FirstOrDefault();
         try { analyzer.AnalyzeForEditor(facts); }
-        catch (EditorPrefixChanged) { return null; }
+        catch (EditorPrefixChanged)
+        {
+            trace?.Metric("prefix.rejected.new_template_instance", 1);
+            return null;
+        }
         catch (CompileException error) { diagnostic ??= error.Diagnostic; }
         var analysis = EditorCompiler.ProjectSemantic(source, sourceName, suffix, new(observations.Freeze(), diagnostic));
         return EditorAnalysis.Join(projection, analysis, text.Length, sourceName, source);

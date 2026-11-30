@@ -94,7 +94,21 @@ def journey(binary: tuple[str, ...], root: Path) -> None:
     image_bytes = bound.read_bytes()
     corrupt = guest / "invalid.mexe"
     corrupt.write_bytes(image_bytes[:-1])
-    assert b"HPIR" in invoke(cli, elsewhere, "run", str(corrupt), status=1).stderr
+    trace = guest / "invalid.jsonl"
+    failed_read = invoke(
+        binary, elsewhere, "--no-config", "--color", "never", "run", str(corrupt),
+        "--trace", str(trace), "--telemetry-level", "diagnostics", status=1,
+    )
+    assert b"error[E0401]: Cannot read artifact" in failed_read.stderr
+    assert b"Invalid HPIR image" in failed_read.stderr
+    observations = [cast(Json, json.loads(line)) for line in trace.read_text(encoding="utf-8").splitlines()]
+    read, = (item for item in observations if item["name"] == "artifact.read")
+    decode, = (item for item in observations if item["name"] == "compiler.hpir.image.decode")
+    assert read["attributes"]["artifact.path"] == str(corrupt)
+    assert decode["parent_span_id"] == read["span_id"]
+    assert read["status"] == decode["status"] == "error"
+    assert read["attributes"]["diagnostic.code"] == decode["attributes"]["diagnostic.code"] == "E0401"
+    assert decode["metrics"]["decode.block_instructions"] > 0
     corrupt.write_bytes(image_bytes + b"\0")
     assert b"Unexpected data after the HPIR image" in invoke(cli, elsewhere, "run", str(corrupt), status=1).stderr
 

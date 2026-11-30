@@ -6,6 +6,12 @@ or a permanent scorecard. Choose the affected journeys before running a matrix.
 
 ## Current baseline
 
+The [0.9.6 HEAD-to-candidate comparison](docs/benchmarks/head-optimization.md)
+reports all six default groups, all three application routes, and both
+OpenSSH loopback directions against an exact, same-SDK Native AOT baseline.
+It preserves the per-cell data and distinguishes measured improvements from
+mixed or unchanged controls.
+
 The [0.9.2 Linux x64 distribution-suite baseline](docs/benchmarks/0.9.2-linux-x64.md)
 covers all six default groups and both opt-in SSH loopback directions with a
 frozen release package. It includes [portable raw samples](docs/benchmarks/0.9.2-linux-x64.json)

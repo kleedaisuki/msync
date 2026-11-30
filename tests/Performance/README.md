@@ -18,6 +18,24 @@ The [I/O group](../../BENCHMARK.md#io-scenarios-and-distributions) uses
 `sync_journey.py` to keep first deployment and redeployment separate across
 three distributions. Local is the default; SSH upload/download are explicit.
 
+## Report existing receipts
+
+```sh
+python3 tests/Performance/summarize.py .temp/benchmarks/comparison \
+  --json .temp/benchmarks/comparison/summary.json \
+  --markdown .temp/benchmarks/comparison/summary.md
+```
+
+The reporter follows suite child receipts and also accepts standalone group
+receipts. It preserves case, distribution, scale, seed, route, transport and
+session-age boundaries. Paired experiments, including alternating requests
+against two persistent clients, report median paired changes. Whole PTY
+sessions run separately and use explicitly labeled p50 ratios.
+Optional application controls remain separate, incomplete coverage is exposed,
+and no unlike latencies are pooled into a universal score. CPU cells are
+included when receipts supply per-sample CPU times. Separate experiments with
+overlapping cells require separate reports, rather than silently merging runs.
+
 ## Focused diagnostics
 
 These answer narrower questions; they are not additional votes in a universal

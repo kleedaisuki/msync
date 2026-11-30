@@ -113,18 +113,24 @@ internal sealed partial class SemanticSession(string sourceName, int optimizatio
         return new(observations.Freeze(), diagnostic);
     }
 
-    public IReadOnlyList<SemanticMember> DescribeBindings()
+    public IReadOnlyList<SemanticMember> DescribeBindings(CompilationTrace? trace = null)
     {
         if (accepted is null || facts is null) return [];
-        descriptions ??= SemanticObservationBuilder.DescribeSession(accepted, facts);
-        return new EditorSemanticIndex(descriptions).At(0).Bindings;
+        descriptions ??= SemanticObservationBuilder.DescribeSession(accepted, facts, trace?.Detail);
+        EditorSemanticIndex index = new(descriptions, trace: trace?.Detail);
+        return trace?.Detail is not { } detail ? index.At(0).Bindings
+            : detail.MeasureDetailed("compiler.session.describe.bindings", index, static current => current.At(0).Bindings,
+                metrics: static result => new Dictionary<string, ulong> { ["bindings"] = (ulong)result.Count });
     }
 
-    public IReadOnlyList<SemanticMember> DescribeConcepts()
+    public IReadOnlyList<SemanticMember> DescribeConcepts(CompilationTrace? trace = null)
     {
         if (accepted is null || facts is null) return [];
-        descriptions ??= SemanticObservationBuilder.DescribeSession(accepted, facts);
-        return new EditorSemanticIndex(descriptions).ConceptsAt(0);
+        descriptions ??= SemanticObservationBuilder.DescribeSession(accepted, facts, trace?.Detail);
+        EditorSemanticIndex index = new(descriptions);
+        return trace?.Detail is not { } detail ? index.ConceptsAt(0)
+            : detail.MeasureDetailed("compiler.session.describe.concepts", index, static current => current.ConceptsAt(0),
+                metrics: static result => new Dictionary<string, ulong> { ["concepts"] = (ulong)result.Count });
     }
 
     public void AcceptSubmission(Func<int, HpirSessionValue?> observe, CompilationTrace? trace = null)

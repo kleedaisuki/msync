@@ -51,13 +51,19 @@ public class CompilerSession
     }
 
     public IReadOnlyList<SemanticMember> DescribeBindings()
+        => DescribeBindings(trace);
+
+    internal IReadOnlyList<SemanticMember> DescribeBindings(CompilationTrace? observation)
     {
-        lock (gate) return session.DescribeBindings();
+        lock (gate) return session.DescribeBindings(observation);
     }
 
     public IReadOnlyList<SemanticMember> DescribeConcepts()
+        => DescribeConcepts(trace);
+
+    internal IReadOnlyList<SemanticMember> DescribeConcepts(CompilationTrace? observation)
     {
-        lock (gate) return session.DescribeConcepts();
+        lock (gate) return session.DescribeConcepts(observation);
     }
 
     public EditorAnalysis AnalyzeEditor(string submission) => AnalyzeEditor(submission, trace);

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Msync.Compiler.Semantics;
+using Msync.Core;
 using Msync.Hir;
 using SourceSpan = Msync.Compiler.Syntax.SourceSpan;
 
@@ -7,25 +8,38 @@ namespace Msync.Compiler;
 
 internal sealed partial class SemanticObservationBuilder
 {
-    internal static SemanticObservationView DescribeSession(BoundProgram program, SemanticContext context)
+    internal static SemanticObservationView DescribeSession(BoundProgram program, SemanticContext context, CompilationTrace? trace = null)
     {
-        SemanticObservationBuilder projection = new(program);
+        SemanticObservationBuilder projection = new(program, default, indexSource: false);
+        var attributes = trace is null ? null : new Dictionary<string, string>
+        { ["source.file"] = program.Hir.Sources[projection.source.Value].Name };
+        var bindings = trace is null ? projection.ProjectSessionValues(context, null)
+            : trace.MeasureDetailed("compiler.session.describe.values", (projection, context, trace),
+                static state => state.projection.ProjectSessionValues(state.context, state.trace), attributes: attributes,
+                metrics: static result => new Dictionary<string, ulong> { ["bindings"] = (ulong)result.Count });
+        SemanticTypeTables tables = trace is null ? SemanticTypeTables.From(program.Hir)
+            : trace.MeasureDetailed("compiler.session.describe.types", program.Hir, SemanticTypeTables.From, attributes: attributes,
+                metrics: static result => new Dictionary<string, ulong>
+                { ["types"] = (ulong)result.Types.Length, ["locations"] = (ulong)result.Locations.Length,
+                    ["functions"] = (ulong)result.Functions.Length, ["templates"] = (ulong)result.Templates.Length });
+        tables = tables with { ConceptNames = projection.ConceptNames(), AssociatedTypes = projection.AssociatedTypes() };
+        SemanticVisibility visible = new(new SourceSpan(0, 0), true, 0,
+            bindings, projection.Concepts(program.RootConcepts));
+        return new(tables, projection.source, projection.values.ToImmutableArray(), [], [visible], [], [], [], []);
+    }
+
+    private ImmutableDictionary<string, SemanticBindingView> ProjectSessionValues(SemanticContext context, CompilationTrace? trace)
+    {
         var bindings = ImmutableDictionary.CreateBuilder<string, SemanticBindingView>(StringComparer.Ordinal);
         foreach (var (name, original) in program.Exports)
         {
             HirLocationId location = context.Location(original);
-            SemanticValue value = context.Values.GetValueOrDefault(location) ?? projection.BoundValue(original);
-            bindings.Add(name, new(name, location, projection.Value(value, context), projection.Parameter(original)));
+            SemanticValue value = context.Values.GetValueOrDefault(location) ?? BoundValue(original);
+            bindings.Add(name, new(name, location, Value(value, context), Parameter(original)));
         }
-        SemanticTypeTables tables = SemanticTypeTables.From(program.Hir) with
-        {
-            ConceptNames = projection.ConceptNames(),
-            AssociatedTypes = projection.AssociatedTypes()
-        };
-        // A prompt needs the accepted lexical roots, not another source analysis
-        // or navigation observations for every historical/private declaration.
-        SemanticVisibility visible = new(new SourceSpan(0, 0), true, 0,
-            bindings.ToImmutable(), projection.Concepts(program.RootConcepts));
-        return new(tables, projection.source, projection.values.ToImmutableArray(), [], [visible], [], [], [], []);
+        trace?.Metric("source.indexes", 0);
+        trace?.Metric("initializers.nodes", initializersIndexed ? initializerNodeCount : 0);
+        trace?.Metric("values", values.Count);
+        return bindings.ToImmutable();
     }
 }

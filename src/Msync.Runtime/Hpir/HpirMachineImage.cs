@@ -233,7 +233,12 @@ internal sealed unsafe partial class HpirMachineImage : IDisposable
                     else if (instruction.Op == HpirOp.Call)
                     {
                         int target = body.Calls[instruction.A].Target;
-                        if (target < 0) counts.Import(pc, image.Program.Imports[~target], hits, inline: true);
+                        if (target < 0)
+                        {
+                            HpirImport import = image.Program.Imports[~target];
+                            counts.Import(pc, import, hits, inline: true);
+                            if (import.Service == HpirService.ParseF64) counts.NumberTextParse(NumberTextPath.ShortInteger, hits);
+                        }
                         else
                         {
                             counts.MachineCall(pc, target, hits);

@@ -25,10 +25,16 @@ internal sealed class BoundCallableWrites
     private readonly Dictionary<HirLocationId, HashSet<HirNodeId>> arguments = [];
     private readonly Dictionary<(HirLocationId Location, HirNodeId Value), HirTemplateId> writeOwners = [];
     private readonly Dictionary<HirTemplateId, HashSet<HirNodeId>> callSites = [];
+    // Source template bodies are immutable for this analyzer generation;
+    // context-dependent points-to results below must still reach their fixed point.
+    private readonly Dictionary<HirTemplateId, HirNodeId[]> returnValues = [];
+    private readonly CompilationTrace? trace;
+    private long returnCacheHits;
 
-    internal BoundCallableWrites(BoundProgram program)
+    internal BoundCallableWrites(BoundProgram program, CompilationTrace? trace = null)
     {
         this.program = program;
+        this.trace = trace?.Detail;
         foreach (var pair in program.StandardModules)
             if (program.StandardLocations.TryGetValue(pair.Key, out HirLocationId location))
                 Scope(location).Add(program.Node(pair.Value.Body).Data);
@@ -41,6 +47,8 @@ internal sealed class BoundCallableWrites
     }
 
     internal bool InspectedInvocationGraph => resolved;
+
+    internal void ReportMetrics() => trace?.Metric("callable.returns.cache_hits", returnCacheHits);
 
     private void Resolve()
     {
@@ -238,7 +246,7 @@ internal sealed class BoundCallableWrites
                 HirNodeId[] children = program.Children(body).ToArray();
                 if (program.Node(body).Kind == HirKind.Block && children.Length != 0) body = children[^1];
                 names.Add(Native(body, new(active)));
-                foreach (HirNodeId value in ReturnValues(program.Hir.Templates[template.Value].Body))
+                foreach (HirNodeId value in ReturnValues(template))
                     names.Add(Native(value, new(active)));
             }
             return names.Count != 0 && names.All(name => name == names[0]) ? names[0] : null;
@@ -370,7 +378,7 @@ internal sealed class BoundCallableWrites
         foreach (HirTemplateId template in FunctionValues(callee, []))
         {
             result.AddRange(ScopeValues(program.Hir.Templates[template.Value].Body, active));
-            foreach (HirNodeId expression in ReturnValues(program.Hir.Templates[template.Value].Body))
+            foreach (HirNodeId expression in ReturnValues(template))
                 result.AddRange(ScopeValues(expression, active));
         }
         return result;
@@ -403,26 +411,52 @@ internal sealed class BoundCallableWrites
         foreach (HirTemplateId template in FunctionValues(callee, active))
         {
             result.AddRange(FunctionValues(program.Hir.Templates[template.Value].Body, active));
-            foreach (HirNodeId expression in ReturnValues(program.Hir.Templates[template.Value].Body))
+            foreach (HirNodeId expression in ReturnValues(template))
                 result.AddRange(FunctionValues(expression, active));
         }
         return result;
     }
 
-    private IEnumerable<HirNodeId> ReturnValues(HirNodeId id)
+    private IReadOnlyList<HirNodeId> ReturnValues(HirTemplateId template)
     {
-        if (id.IsNone) yield break;
-        HirNode node = program.Node(id);
-        if (node.Kind is HirKind.TemplateClosure or HirKind.Closure) yield break;
-        HirNodeId[] children = program.Children(id).ToArray();
-        if (node.Kind == HirKind.Return && children.Length != 0) { yield return children[0]; yield break; }
-        if (node.Kind == HirKind.If && KnownBoolean(children[0]) is { } selected)
-            children = [children[selected ? 1 : 2]];
-        foreach (HirNodeId child in children)
-            foreach (HirNodeId result in ReturnValues(child)) yield return result;
-        if (node.Kind == HirKind.Match)
-            foreach (HirMatchArm arm in program.Hir.Matches[node.Data].Arms)
-                foreach (HirNodeId result in ReturnValues(arm.Value)) yield return result;
+        if (returnValues.TryGetValue(template, out var cached))
+        {
+            if (trace is not null) ++returnCacheHits;
+            return cached;
+        }
+        HirTemplate declaration = program.Hir.Templates[template.Value];
+        HirNodeId[] result = trace is null ? CollectReturns(declaration.Body)
+            : trace.MeasureDetailed("compiler.semantic.callable_returns", (Self: this, Body: declaration.Body),
+                static state => state.Self.CollectReturns(state.Body),
+                attributes: new Dictionary<string, string>(HirTelemetry.Source(program.Hir.Sources, declaration.Source))
+                { ["template.name"] = declaration.Name, ["template.id"] = template.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                metrics: static values => new Dictionary<string, ulong> { ["returns"] = (ulong)values.Length });
+        returnValues.Add(template, result);
+        return result;
+    }
+
+    private HirNodeId[] CollectReturns(HirNodeId body)
+    {
+        List<HirNodeId> result = [];
+        int visited = 0;
+        VisitReturns(body);
+        trace?.Metric("callable.returns.nodes_visited", visited);
+        return result.ToArray();
+
+        void VisitReturns(HirNodeId id)
+        {
+            if (id.IsNone) return;
+            ++visited;
+            HirNode node = program.Node(id);
+            if (node.Kind is HirKind.TemplateClosure or HirKind.Closure) return;
+            var children = program.Children(id);
+            if (node.Kind == HirKind.Return && children.Length != 0) { result.Add(children[0]); return; }
+            if (node.Kind == HirKind.If && KnownBoolean(children[0]) is { } selected)
+                VisitReturns(children[selected ? 1 : 2]);
+            else foreach (HirNodeId child in children) VisitReturns(child);
+            if (node.Kind == HirKind.Match)
+                foreach (HirMatchArm arm in program.Hir.Matches[node.Data].Arms) VisitReturns(arm.Value);
+        }
     }
 
     private IEnumerable<HirTemplateId> FunctionMembers(HirNodeId receiver, string name, HashSet<HirNodeId> active)

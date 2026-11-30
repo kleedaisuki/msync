@@ -15,11 +15,28 @@ internal sealed partial class LanguageServer
         string uri = parameters.GetProperty("textDocument").GetProperty("uri").GetString()!;
         var service = completionService ??= new(PromptForSshAsync);
         JsonElement request = parameters.Clone();
+        string? parent = observation?.RequestParent(id);
         BeginRequest(id, uri, RequestKind.Completion, document,
-            async work => await CompletionItemsAsync(work, request, service));
+            async work => await (observation is null ? CollectCompletionItemsAsync(work, request, service)
+                : CompletionItemsAsync(work, request, service, parent)));
     }
 
-    private async Task<JsonArray> CompletionItemsAsync(AsyncRequest work, JsonElement request, SourceCompletionService service)
+    private async Task<JsonArray> CompletionItemsAsync(AsyncRequest work, JsonElement request, SourceCompletionService service, string? parent)
+    {
+        using var measured = observation?.BeginCompletion(parent, work.Uri, work.Document!);
+        ProcessCounters? before = measured?.MeasureProcess();
+        try
+        {
+            var items = await CollectCompletionItemsAsync(work, request, service);
+            measured?.SetMetric("completion.items", items.Count);
+            measured?.Complete();
+            return items;
+        }
+        catch (Exception error) { measured?.Fail(error); throw; }
+        finally { measured?.RecordProcess(before); }
+    }
+
+    private async Task<JsonArray> CollectCompletionItemsAsync(AsyncRequest work, JsonElement request, SourceCompletionService service)
     {
         EditorDocument document = work.Document!;
         int offset = Offset(document.Source, request.GetProperty("position"));

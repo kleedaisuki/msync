@@ -62,5 +62,6 @@ internal static unsafe partial class HpirExecutor
 
     private static MsyncException ScalarCastFailure(string source, string value, string target, string help,
         HpirDiagnostics diagnostics, int function, int pc) =>
-        new($"Cannot cast {source} '{value}' to {target}. {help}", diagnostics.Source(function, pc));
+        new($"Cannot cast {source} '{value}' to {target}. {help}", diagnostics.Source(function, pc))
+        { DiagnosticCode = "E0300" };
 }

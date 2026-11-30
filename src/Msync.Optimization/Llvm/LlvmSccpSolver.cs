@@ -12,7 +12,7 @@ public sealed partial class LlvmSccpSolver
     private readonly CompilationTrace? trace;
     private readonly Dictionary<string, ulong>? metrics;
     private readonly Dictionary<LlvmValue, LlvmValueLatticeElement> values = [];
-    private readonly Dictionary<(LlvmValue Value, int Field), LlvmValueLatticeElement> fields = [];
+    private readonly Dictionary<LlvmValue, LlvmValueLatticeElement?[]> fields = [];
     private readonly HashSet<LlvmBasicBlock> executable = [];
     private readonly HashSet<LlvmBasicBlock> visited = [];
     private readonly HashSet<(LlvmBasicBlock Source, LlvmBasicBlock Destination)> feasibleEdges = [];
@@ -43,9 +43,17 @@ public sealed partial class LlvmSccpSolver
     private LlvmValueLatticeElement FieldState(LlvmValue value, int field)
     {
         Debug.Assert(value.Type is LlvmStructType);
-        var key = (value, field);
-        if (fields.TryGetValue(key, out var state)) return state;
-        state = new(); fields.Add(key, state); Count("lattice.struct_fields_created");
+        if (!fields.TryGetValue(value, out var elements))
+        {
+            elements = new LlvmValueLatticeElement?[((LlvmStructType)value.Type).NumElements];
+            fields.Add(value, elements);
+            Count("lattice.struct_values_created");
+            Count("lattice.struct_field_slots", (ulong)elements.Length);
+        }
+        if (elements[field] is { } existing) return existing;
+        var state = new LlvmValueLatticeElement();
+        elements[field] = state;
+        Count("lattice.struct_fields_created");
         if (value is LlvmConstant constant)
         {
             if (constant.GetAggregateElement((uint)field) is { } element) state.MarkConstant(element);
@@ -191,8 +199,9 @@ public sealed partial class LlvmSccpSolver
     {
         if (value.Type is not LlvmStructType structure)
             return values.TryGetValue(value, out var state) ? state.Describe() : "Unknown";
+        fields.TryGetValue(value, out var elements);
         return string.Join(",", Enumerable.Range(0, structure.NumElements)
-            .Select(field => fields.TryGetValue((value, field), out var state) ? state.Describe() : "Unknown"));
+            .Select(field => elements?[field]?.Describe() ?? "Unknown"));
     }
     private Dictionary<string, string> InstructionAttributes(LlvmInstruction instruction)
     {

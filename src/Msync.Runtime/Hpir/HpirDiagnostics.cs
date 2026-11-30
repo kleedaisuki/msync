@@ -175,6 +175,7 @@ internal readonly struct HpirDiagnostics(HpirProgram program, RuntimeProfile.Hpi
     internal void Failure(RuntimeTimelineScope? scope, Exception error, int function, int instruction, int frames)
     {
         if (scope is null) return;
+        if (error is MsyncException { DiagnosticCode: { } code }) scope.SetAttribute("diagnostic.code", code);
         scope.Fail(error);
         scope.SetAttribute("failure.function.id", Number(function));
         scope.SetAttribute("failure.function.name", program.Functions[function].Name);

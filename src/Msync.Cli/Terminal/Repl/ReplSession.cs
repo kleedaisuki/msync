@@ -88,7 +88,7 @@ internal sealed class ReplSession
         await ExecuteAsync(new("<repl:prelude>", ShellPrelude), CancellationToken.None, prelude: true);
         await using InteractivePrompt? prompt = InteractivePrompt.IsSupported
             ? new(syntax.IsIncomplete, PromptNames, color: TerminalPresentation.Colors(color), describe: DescribePromptBindings, analyze: AnalyzePrompt, colorPolicy: color,
-                workingDirectory: () => execution.WorkingDirectory) : null;
+                workingDirectory: () => execution.WorkingDirectory, telemetry: telemetry) : null;
         editing = prompt is not null;
         if (!Console.IsInputRedirected)
             Console.WriteLine(TerminalPresentation.Paint("msync " + ProductVersion.Current, TerminalPresentation.HeadingColor, TerminalPresentation.Colors(color))
@@ -119,8 +119,8 @@ internal sealed class ReplSession
                 state => compiler.AnalyzeEditor(state.source, state.trace));
     }
 
-    private IReadOnlyList<SemanticMember> DescribePromptBindings() => compiler.DescribeBindings()
-        .Concat(compiler.DescribeConcepts()).DistinctBy(member => member.Name, StringComparer.Ordinal).ToArray();
+    private IReadOnlyList<SemanticMember> DescribePromptBindings(CompilationTrace? trace) => compiler.DescribeBindings(trace)
+        .Concat(compiler.DescribeConcepts(trace)).DistinctBy(member => member.Name, StringComparer.Ordinal).ToArray();
 
     private IReadOnlyCollection<string> PromptNames() => compiler.BindingNames.Where(name => !name.StartsWith('$')).ToArray();
 

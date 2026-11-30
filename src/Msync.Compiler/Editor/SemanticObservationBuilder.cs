@@ -24,6 +24,8 @@ internal sealed partial class SemanticObservationBuilder
     private readonly Dictionary<HirNodeId, SemanticValueId> typedValues = [];
     private readonly Dictionary<HirLocationId, HirNodeId> initializers = [];
     private readonly Dictionary<HirTemplateId, HirSourceRange> templateOrigins = [];
+    private readonly int initializerNodeCount;
+    private bool initializersIndexed;
     private readonly Dictionary<HirLocationId, SemanticValue> boundValues = [];
     private readonly SemanticAnalyzer projection;
     private readonly Dictionary<HirNodeId, BoundVisibility[]> before;
@@ -42,26 +44,36 @@ internal sealed partial class SemanticObservationBuilder
         = new(ReferenceEqualityComparer.Instance);
 
     public SemanticObservationBuilder(BoundProgram program, CancellationToken cancellationToken = default)
+        : this(program, cancellationToken, indexSource: true) { }
+
+    private SemanticObservationBuilder(BoundProgram program, CancellationToken cancellationToken, bool indexSource)
     {
         this.program = program;
         projection = new(program);
         this.cancellationToken = cancellationToken;
+        initializerNodeCount = program.Hir.Nodes.Count;
         source = program.Node(program.Body).Source.Source;
-        before = program.Visibility.Where(item => !item.After && item.Owner.Source == source)
-            .GroupBy(item => item.Anchor).ToDictionary(group => group.Key, group => group.ToArray());
-        after = program.Visibility.Where(item => item.After && item.Owner.Source == source)
-            .GroupBy(item => item.Anchor).ToDictionary(group => group.Key, group => group.ToArray());
-        uses = program.References.Where(item => item.Source.Source == source)
-            .GroupBy(item => item.Source).ToDictionary(group => group.Key, group => group.ToArray());
-        memberUses = program.MemberUses.Where(item => item.MemberSpan.Source == source)
-            .GroupBy(item => item.Node).ToDictionary(group => group.Key, group => group.ToArray());
-        pathUses = program.PathUses.Where(item => item.ReceiverSpan.Source == source)
-            .GroupBy(item => item.Node).ToDictionary(group => group.Key, group => group.ToArray());
-        standardUses = program.StandardUses.Where(item => item.NameSpan.Source == source)
-            .GroupBy(item => item.Node).ToDictionary(group => group.Key, group => group.ToArray());
-        globalImports = program.GlobalImports.Where(item => item.Source.Source == source)
-            .GroupBy(item => item.Source).ToDictionary(group => group.Key, group => group.ToArray());
-        for (int index = 0; index < program.Hir.Nodes.Count; index++)
+        before = indexSource ? program.Visibility.Where(item => !item.After && item.Owner.Source == source)
+            .GroupBy(item => item.Anchor).ToDictionary(group => group.Key, group => group.ToArray()) : [];
+        after = indexSource ? program.Visibility.Where(item => item.After && item.Owner.Source == source)
+            .GroupBy(item => item.Anchor).ToDictionary(group => group.Key, group => group.ToArray()) : [];
+        uses = indexSource ? program.References.Where(item => item.Source.Source == source)
+            .GroupBy(item => item.Source).ToDictionary(group => group.Key, group => group.ToArray()) : [];
+        memberUses = indexSource ? program.MemberUses.Where(item => item.MemberSpan.Source == source)
+            .GroupBy(item => item.Node).ToDictionary(group => group.Key, group => group.ToArray()) : [];
+        pathUses = indexSource ? program.PathUses.Where(item => item.ReceiverSpan.Source == source)
+            .GroupBy(item => item.Node).ToDictionary(group => group.Key, group => group.ToArray()) : [];
+        standardUses = indexSource ? program.StandardUses.Where(item => item.NameSpan.Source == source)
+            .GroupBy(item => item.Node).ToDictionary(group => group.Key, group => group.ToArray()) : [];
+        globalImports = indexSource ? program.GlobalImports.Where(item => item.Source.Source == source)
+            .GroupBy(item => item.Source).ToDictionary(group => group.Key, group => group.ToArray()) : [];
+    }
+
+    private void IndexInitializers()
+    {
+        if (initializersIndexed) return;
+        initializersIndexed = true;
+        for (int index = 0; index < initializerNodeCount; index++)
         {
             HirNode node = program.Hir.Nodes[index];
             if (node.Kind is HirKind.Scope or HirKind.AllocateScope && program.Hir.Scopes[node.Data].Self is { } self)
@@ -379,6 +391,7 @@ internal sealed partial class SemanticObservationBuilder
 
     private SemanticValue BoundValue(HirLocationId location)
     {
+        IndexInitializers();
         if (boundValues.TryGetValue(location, out var saved)) return saved;
         var definition = program.Hir.Locations[location.Value];
         SemanticValue value = new(definition.StorageType, HirNodeId.None, Location: location);
@@ -452,6 +465,7 @@ internal sealed partial class SemanticObservationBuilder
     private string CallableDocumentation(HirTemplateId template)
     {
         if (callableDocumentation.TryGetValue(template, out string? known)) return known;
+        IndexInitializers();
         HirTemplate declaration = program.Hir.Templates[template.Value];
         HirSourceRange origin = templateOrigins.GetValueOrDefault(template, declaration.Source);
         List<string> sections = [];

@@ -575,7 +575,7 @@ internal sealed partial class SemanticAnalyzer
             row = context.Objects.GetValueOrDefault(row.Region, row);
             if (row.Locations.TryGetValue(node.Text, out HirLocationId location)) return location;
         }
-        HirLocationId? field = (futureCallableWrites ??= new(program)).Field(receiver, node.Text);
+        HirLocationId? field = (futureCallableWrites ??= new(program, Trace)).Field(receiver, node.Text);
         return field is { } definition ? context.Location(definition) : null;
     }
 

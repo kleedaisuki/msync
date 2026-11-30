@@ -1,4 +1,5 @@
 using Msync.Compiler;
+using Msync.Core;
 
 internal static class EditorRevisionChecks
 {
@@ -51,6 +52,28 @@ internal static class EditorRevisionChecks
         var widened = path.Analyze(widePath);
         require(widened.Resolve(widePath.Length, "file")?.KnownPath?.Raw == "first  name",
             "Whitespace inside a bare Path is semantic data, not a reusable cosmetic change");
+
+        foreach (string trivia in new[] { "", "\n", "\r\n# trailing documentation\n", " # trailing comment" })
+        {
+            List<CompilationObservation> observations = [];
+            CompilationTrace trace = new(observations.Add, includeOptimizerPasses: true);
+            EditorAnalysisSession appended = new(name);
+            string original = prefix + trivia;
+            _ = appended.Analyze(original, default, trace);
+            string added = original + "\nlet selected = item::item;";
+            var reused = appended.Analyze(added, default, trace);
+            Compare(reused, added);
+            require(observations.Any(row => row.Metrics?.GetValueOrDefault("prefix.reused_revision") == 1),
+                "An appended suffix reuses its already analyzed document checkpoint");
+            require(reused.DefinitionsAt(added.LastIndexOf("item", StringComparison.Ordinal))
+                .Any(location => location.Source == added), "An appended use navigates to current source after trailing trivia");
+            string bad = original + "\nlet selected: Bool = item::item;";
+            var failure = appended.Analyze(bad);
+            Compare(failure, bad);
+            require(failure.Diagnostic is { } problem && problem.Source == bad,
+                "An appended failure preserves the current source diagnostic");
+            Compare(appended.Analyze(added), added);
+        }
 
         using CancellationTokenSource cancelled = new();
         cancelled.Cancel();

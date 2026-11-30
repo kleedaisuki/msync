@@ -8,7 +8,7 @@ namespace Msync.Cli;
 internal sealed partial class LanguageServer(Func<string, string> format, LanguageServerObservation? observation = null)
 {
     private readonly Dictionary<string, EditorDocument> documents = new(StringComparer.Ordinal);
-    private readonly JsonRpcTransport transport = new();
+    private readonly JsonRpcTransport transport = new(observation);
     private bool semanticRefreshSupported;
     private bool semanticDeltaSupported;
     private bool semanticRefreshPending;

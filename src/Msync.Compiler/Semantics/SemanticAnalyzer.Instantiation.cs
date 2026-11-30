@@ -157,7 +157,7 @@ internal sealed partial class SemanticAnalyzer
         SemanticValue? recursiveSignature = null;
         if (caller.Publish && template.ResultAnnotation is null
             && (MayContainCallable(captureValues) || MayContainCallable(arguments))
-            && (futureCallableWrites ??= new(program)).MayReenter(id)
+            && (futureCallableWrites ??= new(program, Trace)).MayReenter(id)
             && ContainsCallableInput(captureValues, arguments, id, caller))
         {
             var query = QueryContext(caller);

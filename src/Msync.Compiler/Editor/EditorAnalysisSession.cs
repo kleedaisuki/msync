@@ -37,10 +37,12 @@ public sealed class EditorAnalysisSession(string sourceName)
         {
             if (prefix is null || !prefix.Matches(source, parsed))
             {
-                prefix = trace is null ? EditorPrefix.Create(prior.Text, prior.Parsed, source, parsed, sourceName, cancellationToken)
+                prefix = trace is null ? EditorPrefix.Create(prior.Text, prior.Parsed, source, parsed, sourceName, cancellationToken,
+                        seed: prior.Semantic?.PrefixSeed, projection: prior.Analysis)
                     : trace.MeasureDetailed("editor.prefix.build", (prior, source, parsed, sourceName, cancellationToken, trace),
                         static state => EditorPrefix.Create(state.prior.Text, state.prior.Parsed, state.source, state.parsed,
-                            state.sourceName, state.cancellationToken, state.trace));
+                            state.sourceName, state.cancellationToken, state.trace,
+                            state.prior.Semantic?.PrefixSeed, state.prior.Analysis));
                 prefixRejected = false;
             }
             if (prefix is not null && !prefixRejected)
@@ -69,9 +71,10 @@ public sealed class EditorAnalysisSession(string sourceName)
 
     private SemanticEditorResult AnalyzeSemantic(string source, EditorParseResult parsed, CancellationToken cancellationToken,
         CompilationTrace? trace) =>
-        trace is null ? SemanticEditorCompiler.Analyze(source, sourceName, parsed.Document, cancellationToken)
+        trace is null ? SemanticEditorCompiler.Analyze(source, sourceName, parsed.Document, cancellationToken, retainPrefix: true)
             : trace.MeasureDetailed("editor.semantic", (source, sourceName, parsed.Document, cancellationToken, trace),
-                static state => SemanticEditorCompiler.Analyze(state.source, state.sourceName, state.Document, state.cancellationToken, state.trace),
+                static state => SemanticEditorCompiler.Analyze(state.source, state.sourceName, state.Document,
+                    state.cancellationToken, state.trace, retainPrefix: true),
                 metrics: static result => new Dictionary<string, ulong> { ["diagnostics"] = result.Diagnostic is null ? 0UL : 1UL });
 
     private static SemanticEditorResult Rebase(EditorSourceMap mapping, SemanticEditorResult previous, CompilationTrace? trace) =>

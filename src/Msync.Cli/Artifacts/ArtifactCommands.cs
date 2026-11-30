@@ -10,11 +10,12 @@ internal static class ArtifactCommands
     internal static HpirProgram ReadHpirArtifact(string file, TelemetrySession? telemetry)
     {
         using TelemetrySpan? span = telemetry?.Begin("artifact.read");
+        span?.SetAttribute("artifact.path", file);
+        span?.SetAttribute("artifact.representation", "hpir");
         HpirProgram program = span is null ? ReadHpirArtifact(file, (CompilationTrace?)null)
             : span.Measure((file, trace: span.CompilerTrace), static state => ReadHpirArtifact(state.file, state.trace));
         string kind = program.Stage == HpirStage.Executable ? "executable" : "object";
         span?.SetAttribute("artifact.kind", kind);
-        span?.SetAttribute("artifact.representation", "hpir");
         telemetry?.SetAttribute("input.kind", kind);
         return program;
     }
@@ -32,7 +33,9 @@ internal static class ArtifactCommands
         }
         catch (Exception error) when (error is IOException or MsyncException)
         {
-            throw new MsyncException($"Cannot read artifact '{file}': {error.Message}", (error as MsyncException)?.Span, error);
+            var cause = error as MsyncException;
+            throw new MsyncException($"Cannot read artifact '{file}': {error.Message}", cause?.Span, error)
+            { DiagnosticCode = cause?.DiagnosticCode };
         }
     }
 

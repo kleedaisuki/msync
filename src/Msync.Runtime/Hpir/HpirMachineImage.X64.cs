@@ -58,7 +58,7 @@ internal sealed partial class HpirMachineImage
                 {
                     HpirCall call = function.Calls[op.A];
                     if (call.Target >= 0) GuestCall(pc, op, call, counter);
-                    else if (InlineService(program.Imports[~call.Target], call.Arguments, op.D))
+                    else if (InlineService(pc, program.Imports[~call.Target], call.Arguments, op.D))
                     {
                         ++InlineServiceSites;
                         Count(counter);

@@ -17,19 +17,21 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
     private readonly Callbacks callbacks;
     private readonly TextWriter error;
     private readonly string errorColor;
-    private readonly Func<IReadOnlyList<SemanticMember>>? describe;
+    private readonly Func<CompilationTrace?, IReadOnlyList<SemanticMember>>? describe;
+    private readonly TelemetrySession? telemetry;
 
     public static bool IsSupported => !Console.IsInputRedirected && !Console.IsOutputRedirected
         && Environment.GetEnvironmentVariable("TERM") != "dumb";
 
     public InteractivePrompt(Func<string, bool> incomplete, Func<IReadOnlyCollection<string>> names,
         string? historyDirectory = null, TextWriter? error = null, bool color = true,
-        Func<IReadOnlyList<SemanticMember>>? describe = null, Func<string, EditorAnalysis>? analyze = null, string? colorPolicy = null,
-        Func<string>? workingDirectory = null)
+        Func<CompilationTrace?, IReadOnlyList<SemanticMember>>? describe = null, Func<string, EditorAnalysis>? analyze = null, string? colorPolicy = null,
+        Func<string>? workingDirectory = null, TelemetrySession? telemetry = null)
     {
         this.error = error ?? Console.Error;
         errorColor = colorPolicy ?? (color ? "auto" : "never");
         this.describe = describe;
+        this.telemetry = telemetry;
         string? history = HistoryPath(historyDirectory, this.error);
         KeyBindings keys = new();
         completion = new(AuthenticateAsync);
@@ -55,13 +57,36 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
     public async ValueTask<TerminalInput> ReadAsync()
     {
         callbacks.Submission = null;
-        callbacks.RefreshBindings(describe?.Invoke() ?? []);
+        RefreshBindings();
         PromptResult result = await prompt.ReadLineAsync();
         TerminalInputKind kind = result is EndOfInputResult ? TerminalInputKind.EndOfInput
             : result.IsSuccess ? TerminalInputKind.Text : TerminalInputKind.Cancelled;
         // PromptResult rewrites line endings on Windows; the compiler consumes the editor buffer.
         string source = kind == TerminalInputKind.Text ? callbacks.Submission ?? result.Text : result.Text;
         return new(kind, source, result.CancellationToken);
+    }
+
+    private void RefreshBindings()
+    {
+        IReadOnlyList<SemanticMember> values;
+        using (var describeSpan = telemetry?.Begin("repl.bindings.describe", TelemetryLevel.Phases))
+        {
+            try
+            {
+                values = describe?.Invoke(describeSpan?.CompilerTrace) ?? [];
+                describeSpan?.SetMetric("bindings.roots", values.Count);
+                describeSpan?.Complete();
+            }
+            catch (Exception failure) { describeSpan?.Fail(failure); throw; }
+        }
+        using var flattenSpan = telemetry?.Begin("repl.bindings.flatten", TelemetryLevel.Phases);
+        try
+        {
+            int count = callbacks.RefreshBindings(values);
+            flattenSpan?.SetMetric("bindings.flattened", count);
+            flattenSpan?.Complete();
+        }
+        catch (Exception failure) { flattenSpan?.Fail(failure); throw; }
     }
 
     public async ValueTask DisposeAsync()
@@ -102,12 +127,13 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
         private EditorContext? insight;
         private IReadOnlySet<string> boundNames = new HashSet<string>(StringComparer.Ordinal);
 
-        internal void RefreshBindings(IReadOnlyList<SemanticMember> values)
+        internal int RefreshBindings(IReadOnlyList<SemanticMember> values)
         {
             bindings = Flatten(values);
             completionBindings = null;
             insight = null;
             boundNames = bindings.Values.Where(member => !member.IsConstraint).Select(member => member.Name).ToHashSet(StringComparer.Ordinal);
+            return bindings.Count;
         }
 
         private static IReadOnlyDictionary<string, SemanticMember> Flatten(IReadOnlyList<SemanticMember> values)

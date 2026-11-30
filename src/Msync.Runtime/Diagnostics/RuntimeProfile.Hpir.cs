@@ -134,11 +134,11 @@ public sealed partial class RuntimeProfile
 
         internal void StringReuse() => textReused++;
 
-        internal void NumberTextParse(NumberTextPath path)
+        internal void NumberTextParse(NumberTextPath path, ulong hits = 1)
         {
-            if (path == NumberTextPath.ShortInteger) numberParseShortInteger++;
-            else if (path == NumberTextPath.General) numberParseGeneral++;
-            else numberParseInvalid++;
+            if (path == NumberTextPath.ShortInteger) numberParseShortInteger += hits;
+            else if (path == NumberTextPath.General) numberParseGeneral += hits;
+            else numberParseInvalid += hits;
         }
 
         internal void Formatted(int fields, int units)

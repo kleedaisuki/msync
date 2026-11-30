@@ -9,8 +9,14 @@ internal sealed partial class HpirMachineImage
     {
         internal int InlineServiceSites { get; private set; }
 
-        private bool InlineService(HpirImport import, IReadOnlyList<int> arguments, int result)
+        private bool InlineService(int pc, HpirImport import, IReadOnlyList<int> arguments, int result)
         {
+            if (import.Service == HpirService.ParseF64)
+            {
+                ParseShortInteger(pc, arguments[0], result);
+                return true;
+            }
+            if (import.Service == HpirService.Path) return NativePathText(import, arguments, result);
             if (import.Service != HpirService.HasLayout) return ReadyMath(import, arguments, result);
             Load(arguments[0], 8);
             Emit(0x48, 0x85, 0xc0); // test rax, rax; a null payload already has a zero AL
@@ -20,6 +26,32 @@ internal sealed partial class HpirMachineImage
             Emit(0x0f, 0x94, 0xc0); // sete al
             Patch(isNull, Length);
             Store(result, 1);
+            return true;
+        }
+
+        private bool NativePathText(HpirImport import, IReadOnlyList<int> arguments, int result)
+        {
+            var (operation, text, _) = HpirPathImports.Decode(import.Binding);
+            if (operation != HpirPathOp.NativeString) return false;
+            Load(arguments[0], 8);
+            if (text)
+            {
+                Store(result, 8);
+                return true;
+            }
+            Emit(0x48, 0x89, 0xc2); // mov rdx,rax
+            Memory(0x80, 7, 2, HpirPathImports.IsQualified); Emit(0);
+            int unqualified = Conditional(0x84);
+            Memory(0x80, 7, 2, HpirPathImports.Endpoint); Emit(0);
+            int remote = Conditional(0x85);
+            Patch(unqualified, Length);
+            Memory(0x8b, A, 2, HpirPathImports.Spelling, wide: true);
+            Emit(0x48, 0x85, 0xc0); // test rax,rax
+            int spelling = Conditional(0x85);
+            Patch(remote, Length);
+            Memory(0x8b, A, 2, HpirPathImports.Raw, wide: true);
+            Patch(spelling, Length);
+            Store(result, 8);
             return true;
         }
 

@@ -1,16 +1,19 @@
+using System.Collections.Concurrent;
+
 namespace Msync.Runtime;
 
 internal static partial class TransferFiles
 {
     internal sealed class PublicationQueue(CancellationToken token, RuntimeTimeline? timeline) : IDisposable
     {
-        private const int Depth = 4;
+        internal const int MaximumPendingFiles = 4;
         internal const int MaximumFileBytes = 64 * 1024;
-        private readonly Queue<StagedFile> pending = new(Depth);
+        private readonly Queue<StagedFile> pending = new(MaximumPendingFiles);
+        private FileSyncQueue? syncs;
 
         internal void Reserve()
         {
-            if (pending.Count == Depth) PublishNext();
+            if (pending.Count == MaximumPendingFiles) PublishNext();
             token.ThrowIfCancellationRequested();
         }
 
@@ -19,7 +22,7 @@ internal static partial class TransferFiles
 
         internal void Submit(StagedFile file)
         {
-            file.StartSync();
+            file.StartSync(syncs ??= new(timeline));
             pending.Enqueue(file);
         }
 
@@ -41,7 +44,62 @@ internal static partial class TransferFiles
 
         public void Dispose()
         {
-            while (pending.TryDequeue(out StagedFile? file)) file.Abandon();
+            try
+            {
+                while (pending.TryDequeue(out StagedFile? file)) file.Abandon();
+            }
+            finally { syncs?.Dispose(); }
+        }
+    }
+
+    internal sealed class FileSyncQueue(RuntimeTimeline? timeline) : IDisposable
+    {
+        private readonly BlockingCollection<Task> pending = new(PublicationQueue.MaximumPendingFiles);
+        private readonly List<Thread> workers = new(PublicationQueue.MaximumPendingFiles);
+
+        internal Task Submit(Action action)
+        {
+            if (workers.Count < PublicationQueue.MaximumPendingFiles) StartWorker();
+            Task sync = new(action, CancellationToken.None, TaskCreationOptions.DenyChildAttach);
+            pending.Add(sync);
+            return sync;
+        }
+
+        private void StartWorker()
+        {
+            using var trace = timeline?.Begin("file.sync.worker.start");
+            trace?.SetMetric("worker.index", workers.Count);
+            trace?.SetMetric("workers.capacity", PublicationQueue.MaximumPendingFiles);
+            try
+            {
+                Thread worker = new(Run) { IsBackground = true, Name = "msync-file-sync" };
+                worker.UnsafeStart();
+                workers.Add(worker);
+            }
+            catch (Exception error)
+            {
+                trace?.Fail(error);
+                throw new IOException($"Cannot start file synchronization worker: {error.Message}", error);
+            }
+        }
+
+        private void Run()
+        {
+            foreach (Task sync in pending.GetConsumingEnumerable())
+                sync.RunSynchronously(TaskScheduler.Default);
+        }
+
+        public void Dispose()
+        {
+            using var trace = timeline?.Begin("file.sync.workers.stop");
+            trace?.SetMetric("workers.count", workers.Count);
+            try
+            {
+                pending.CompleteAdding();
+                foreach (Thread worker in workers) worker.Join();
+                pending.Dispose();
+            }
+            catch (Exception error) { trace?.Fail(error); throw; }
         }
     }
 
@@ -84,10 +142,12 @@ internal static partial class TransferFiles
             activity?.SetMetric("source.size_bytes", size);
         }
 
-        internal void StartSync()
+        internal void StartSync(FileSyncQueue queue)
         {
+            using IDisposable? owner = activity is null ? null : timeline!.Attach(activity.Id);
+            activity?.SetAttribute("file.sync.scheduler", "owned_workers");
             activity?.SetMetric("bytes.written", Output.Position);
-            sync = Task.Run(Sync);
+            sync = queue.Submit(Sync);
         }
 
         private void Sync()
@@ -109,6 +169,7 @@ internal static partial class TransferFiles
         {
             using var wait = timeline?.Begin("file.publication.wait");
             wait?.SetMetric("queue.depth", depth);
+            wait?.SetMetric("queue.capacity", PublicationQueue.MaximumPendingFiles);
             wait?.SetAttribute("wait.pending_on_entry", sync!.IsCompleted ? "false" : "true");
             try { sync!.GetAwaiter().GetResult(); }
             catch (Exception error) { wait?.Fail(error); throw; }

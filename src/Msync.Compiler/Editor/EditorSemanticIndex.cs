@@ -6,7 +6,7 @@ using SourceSpan = Msync.Compiler.Syntax.SourceSpan;
 namespace Msync.Compiler;
 
 internal sealed class EditorSemanticIndex(SemanticObservationView view,
-    Func<string, NativePresentation?>? nativeMetadata = null)
+    Func<string, NativePresentation?>? nativeMetadata = null, CompilationTrace? trace = null)
 {
 
     public IReadOnlyList<SemanticOccurrence> Occurrences(Func<SourceSpan, bool>? select = null)
@@ -74,7 +74,7 @@ internal sealed class EditorSemanticIndex(SemanticObservationView view,
 
     public EditorContext At(int offset)
     {
-        SemanticValuePresenter presenter = new(view, nativeMetadata);
+        SemanticValuePresenter presenter = new(view, nativeMetadata, trace);
         var imports = ImportsAt(offset);
         if (imports.Length != 0)
             return new(DescribeBindings(imports.Select(item => item.Bindings), presenter), null) { IsGlobalImport = true };

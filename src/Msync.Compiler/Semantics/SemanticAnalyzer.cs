@@ -43,6 +43,7 @@ internal sealed partial class SemanticAnalyzer(BoundProgram program, SemanticObs
                 foreach (HirKind kind in Enum.GetValues<HirKind>())
                     if (state.self.analyzedKinds![(int)kind] is > 0 and var count)
                         state.self.Trace!.Metric("nodes." + kind, count);
+                state.self.futureCallableWrites?.ReportMetrics();
             }
         });
     }

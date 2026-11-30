@@ -8,7 +8,7 @@ namespace Msync.Compiler;
 internal readonly record struct NativePresentation(string Signature, string Description);
 
 internal sealed class SemanticValuePresenter(SemanticObservationView view,
-    Func<string, NativePresentation?>? nativeMetadata = null)
+    Func<string, NativePresentation?>? nativeMetadata = null, CompilationTrace? trace = null)
 {
     private enum ValueKind : byte { Value, Type, RuntimeType }
     private readonly record struct ValueKey(ValueKind Kind, int Id, bool Nullable = false, TypeRef? RuntimeType = null);
@@ -16,12 +16,18 @@ internal sealed class SemanticValuePresenter(SemanticObservationView view,
     {
         public IEnumerable<ValueKey> Choices => Alternatives.IsDefault ? [Value] : Alternatives;
     }
-    private sealed record Fields(ImmutableArray<Field> Ordered, IReadOnlyDictionary<string, Field> Named);
+    private sealed record Fields(ImmutableArray<Field> Ordered)
+    {
+        private IReadOnlyDictionary<string, Field>? named;
+        internal IReadOnlyDictionary<string, Field> Named =>
+            named ??= Ordered.ToDictionary(member => member.Name, StringComparer.Ordinal);
+    }
 
     private readonly Dictionary<(ValueKey Value, string Name), SemanticMember> descriptions = [];
     private readonly Dictionary<ValueKey, Fields?> fields = [];
     private readonly HashSet<ValueKey> expanding = [];
     private readonly HashSet<IReadOnlyList<ValueKey>> expandingGroups = new(new ValueSequenceComparer());
+    private int singleFieldProjections, joinedFieldProjections;
 
     private sealed class ValueSequenceComparer : IEqualityComparer<IReadOnlyList<ValueKey>>
     {
@@ -128,6 +134,14 @@ internal sealed class SemanticValuePresenter(SemanticObservationView view,
 
     private SemanticMember[]? CommonFields(IReadOnlyList<ValueKey> values)
     {
+        if (values.Count == 1)
+        {
+            trace?.Metric("fields.single_projections", ++singleFieldProjections);
+            Fields? single = RuntimeType(values[0]) == TypeRef.Null ? null : ValueFields(values[0]);
+            return single?.Ordered.Select(field => field.Alternatives.IsDefault
+                ? Present(field.Name, field.Value) : Present(field.Name, field.Alternatives)).ToArray();
+        }
+        trace?.Metric("fields.joined_projections", ++joinedFieldProjections);
         ValueKey[] present = values.Where(value => RuntimeType(value) != TypeRef.Null).Distinct().ToArray();
         if (present.Length == 0) return null;
         Fields?[] variants = present.Select(ValueFields).ToArray();
@@ -165,7 +179,7 @@ internal sealed class SemanticValuePresenter(SemanticObservationView view,
             members = view.Module.ScopeLayouts[type.Shape].Fields.Select(field => new Field(field.Name,
                 new(ValueKind.Type, field.StorageType.Value, field.AdmitsNull))).ToImmutableArray();
         }
-        return fields[key] = new(members, members.ToDictionary(field => field.Name, StringComparer.Ordinal));
+        return fields[key] = new(members);
     }
 
     private Fields? UnionFields(ValueKey key, ImmutableArray<HirTypeId> alternatives)
@@ -178,7 +192,7 @@ internal sealed class SemanticValuePresenter(SemanticObservationView view,
             .Select(field => new Field(field.Name, default,
                 variants.SelectMany(variant => variant!.Named[field.Name].Choices).Distinct().ToImmutableArray()))
             .ToImmutableArray();
-        return fields[key] = new(members, members.ToDictionary(field => field.Name, StringComparer.Ordinal));
+        return fields[key] = new(members);
     }
 
     private string Signature(string name, ValueKey key, SemanticValueView? value, NativePresentation? native)

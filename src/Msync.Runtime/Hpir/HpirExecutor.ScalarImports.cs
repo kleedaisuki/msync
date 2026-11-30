@@ -40,7 +40,8 @@ internal static unsafe partial class HpirExecutor
     internal static double ParseNumber(nint address, HpirDiagnostics diagnostics, int function, int pc,
         RuntimeProfile.HpirFunctionCensus? counts)
     {
-        if (address == 0) throw new MsyncException("Cannot cast Null to Number. Handle Null first.", diagnostics.Source(function, pc));
+        if (address == 0) throw new MsyncException("Cannot cast Null to Number. Handle Null first.", diagnostics.Source(function, pc))
+        { DiagnosticCode = "E0300" };
         ReadOnlySpan<char> text = HpirTextStorage.Read(address);
         NumberTextPath path = ScalarNumberText.Parse(text, out double result);
         counts?.NumberTextParse(path);

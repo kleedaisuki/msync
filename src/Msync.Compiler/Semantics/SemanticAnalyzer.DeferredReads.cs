@@ -137,7 +137,7 @@ internal sealed partial class SemanticAnalyzer
         void Collect(HirLocationId target)
         {
             if (!active.Add(target)) return;
-            foreach (HirNodeId write in (futureCallableWrites ??= new(program)).Values(target))
+            foreach (HirNodeId write in (futureCallableWrites ??= new(program, Trace)).Values(target))
             {
                 if (receiver is not null)
                 {

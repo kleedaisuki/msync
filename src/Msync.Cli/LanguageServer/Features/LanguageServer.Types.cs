@@ -9,9 +9,10 @@ internal sealed partial class LanguageServer
     private static JsonArray NameCompletions(SourceText source, int offset, JsonArray items)
     {
         SourceSpan span = NameSyntax.SpanAt(source.Text, offset);
+        var range = source.RangeElement(span.Start, span.Length);
         foreach (var item in items)
             if (item is JsonObject completion && completion["label"] is { } label)
-                completion["textEdit"] = new JsonObject { ["range"] = source.Range(span.Start, span.Length), ["newText"] = label.GetValue<string>() };
+                completion["textEdit"] = new JsonObject { ["range"] = JsonObject.Create(range), ["newText"] = label.GetValue<string>() };
         return items;
     }
 
@@ -19,6 +20,7 @@ internal sealed partial class LanguageServer
     {
         var selected = TypeCompletion.Find(source.Text, offset);
         SourceSpan span = selected.Span;
+        var range = source.RangeElement(span.Start, span.Length);
         JsonArray items = [];
         foreach (var candidate in TypeCompletion.Candidates(selected, context))
             items.Add((JsonNode)new JsonObject
@@ -27,7 +29,7 @@ internal sealed partial class LanguageServer
                 ["kind"] = candidate.SemanticRole == "keyword" ? 14 : 7,
                 ["detail"] = candidate.Signature,
                 ["documentation"] = Documentation(candidate.Description),
-                ["textEdit"] = new JsonObject { ["range"] = source.Range(span.Start, span.Length), ["newText"] = candidate.Name }
+                ["textEdit"] = new JsonObject { ["range"] = JsonObject.Create(range), ["newText"] = candidate.Name }
             });
         return items;
     }

@@ -53,6 +53,7 @@ internal static class HpirScalarImportChecks
             || !parsed.Imports.Any(import => import.Service == HpirService.ParseF64))
             throw new Exception("Ready HPIR textual Number parsing lost invariant base-prefixed semantics.");
         CheckMachineMath();
+        CheckMachineNumberText();
 
         HpirProgram failedMath = Compile("$std::math::clamp(0, 1, -1)", 2);
         try { _ = HpirExecutor.Run(failedMath); throw new Exception("HPIR clamp accepted reversed limits."); }
@@ -102,6 +103,67 @@ internal static class HpirScalarImportChecks
                 && sample.Attributes.GetValueOrDefault("function.name") == "sample"
                 && sample.Metrics.GetValueOrDefault("guest.inline_service_sites") == (round ? 7UL : 2UL)))
             throw new InvalidOperationException($"Ready math machine selection or attribution differs from the physical image: {native}");
+    }
+
+    private static void CheckMachineNumberText()
+    {
+        if (!HpirMachineImage.IsSupported) return;
+        const string source = """
+            for text in $std::io::stdin_lines() {
+                let number = text as Number;
+                $std::io::println(number as String);
+                $std::io::println($std::math::signbit(number) as String);
+            };
+            """;
+        const string input = "0\n-0\n+0\n000\n-000\n1\n-9\n+42\n999999999999999\n-999999999999999\n"
+            + "9999999999999999\n0000000000000000\n 42 \n-0x2a\n1.5\n1e3\nNaN\nInfinity\n";
+        HpirProgram program = Compile(source, 2);
+        using StringWriter interpreted = new(CultureInfo.InvariantCulture) { NewLine = "\n" };
+        using StringReader physicalInput = new(input);
+        var physicalProfile = new RuntimeProfile(instructionSites: true);
+        _ = HpirExecutor.Run(program, new(Output: interpreted) { Input = physicalInput, Profile = physicalProfile });
+        using StringWriter native = new(CultureInfo.InvariantCulture) { NewLine = "\n" };
+        using StringReader machineInput = new(input);
+        var profile = new RuntimeProfile(instructionSites: true);
+        using var image = HpirMachineImage.Compile(program, observe: true);
+        _ = HpirExecutor.RunMachineCandidate(image, new(Output: native) { Input = machineInput, Profile = profile });
+        var samples = profile.Drain();
+        var physical = physicalProfile.Drain();
+        if (native.ToString() != interpreted.ToString()
+            || samples.Where(sample => sample.Name == "vm.native" && sample.Attributes["native.name"] == "parse.number")
+                .Sum(sample => (long)sample.Metrics.GetValueOrDefault("machine_inline_calls")) != 10
+            || samples.Where(sample => sample.Name == "vm.function")
+                .Sum(sample => (long)sample.Metrics.GetValueOrDefault("text_number_parse_short_integer")) != 10
+            || samples.Where(sample => sample.Name == "vm.function")
+                .Sum(sample => (long)sample.Metrics.GetValueOrDefault("text_number_parse_general")) != 8
+            || physical.Where(sample => sample.Name == "vm.function")
+                .Sum(sample => (long)sample.Metrics.GetValueOrDefault("text_number_parse_short_integer")) != 10)
+            throw new InvalidOperationException($"Machine Number parsing changed values, signed zero, fallback or census: {native}");
+
+        foreach (string invalid in new[] { "", "+", "-", "12x", "😀", "1_" })
+        {
+            using StringReader invalidInput = new(invalid + "\n");
+            using StringWriter output = new(CultureInfo.InvariantCulture);
+            List<RuntimeTimelineRecord> failures = [];
+            try
+            {
+                _ = HpirExecutor.RunMachineCandidate(image, new(Output: output)
+                {
+                    Input = invalidInput,
+                    Profile = new RuntimeProfile(instructionSites: true),
+                    Timeline = new(failures.Add, "machine-number-failure")
+                });
+                throw new InvalidOperationException($"Machine Number parser accepted '{invalid}'.");
+            }
+            catch (MsyncException failure) when (failure.DiagnosticCode == "E0300" && failure.Span?.Source == SourceName
+                && failure.Message.Contains("Number", StringComparison.Ordinal)) { }
+            if (!failures.Any(failure => failure.Name == "hpir.execute" && failure.Outcome == "error"
+                && failure.Attributes.GetValueOrDefault("diagnostic.code") == "E0300"
+                && failure.Attributes.GetValueOrDefault("source.file") == SourceName))
+                throw new InvalidOperationException("Machine Number failure lost its owning phase, code or source: "
+                    + string.Join("; ", failures.Select(failure => $"{failure.Name}:{failure.Outcome}:"
+                        + string.Join(",", failure.Attributes))));
+        }
     }
 
     private static HpirProgram Compile(string source, int level)

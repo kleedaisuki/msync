@@ -103,6 +103,67 @@ The retained state has two deliberately different reuse boundaries:
   instead uses complete current-document analysis. The write/points-to analysis
   still sees the prefix's bound initializers during an admitted suffix.
 
+### Reuse the opening analysis as an append checkpoint (2026-11-30)
+
+The flat400 default editor journey opens 400 declarations, then appends a small
+declaration burst. Its old first append rebuilt and reanalyzed all 400 unchanged
+declarations to construct `EditorPrefix`, immediately after the opening analysis
+had already done that work. A separate Native AOT diagnostics recording found
+`editor.prefix.build` at 63.09 ms; its opening semantic analysis was 32.65 ms.
+Those instrumented phase costs identify duplicated work, not telemetry-off
+latency estimates.
+
+An eligible full document analysis now retains its existing bound arena,
+detached final facts and completed specialization cache as a document-owned
+checkpoint seed. The first append can reuse it when every preceding statement
+and all trivia before the lexical cut are unchanged. Only trailing trivia is
+excluded from the cut; the joined public projection delegates positions at or
+after that cut to the new suffix and rebases definition source text to the
+current document. Other body edits retain the existing shorter-prefix rebuild.
+Mutation, named singleton/native/standard dependencies, whole-invocation-graph
+inspection, escaping returns/writes and a new earlier-template specialization
+keep their existing rejection rules. Suffix HIR and specialization additions
+remain transactional. No mutable arena or fact context escapes the document
+worker through the public `EditorAnalysis` result.
+
+This retains the latest eligible document arena in addition to the one accepted
+lexical prefix, not an edit history or a global cache. `editor.prefix.capture`
+records actual snapshot cost, retained node/location/template counts and
+specific rejection causes. Build observations distinguish
+`prefix.reused_revision` from `prefix.rebuilt_revision`; suffix observations
+record statement counts and dependency/new-specialization rejection causes.
+
+The managed causal LSP comparison keeps the current CLI and BCL identical and
+replaces only `Msync.Compiler.dll` with frozen HEAD or current code. CPU 12,
+`DOTNET_TieredCompilation=0`, seven seeded randomized pairs, fresh processes,
+the unchanged 400-row/16-edit journey and exact token/completion payload checks:
+whole-burst p50 708.83 -> 582.76 ms, median paired change -29.04%, six of seven
+pairs faster. Cold open instead changed by +6.83% paired; cold JIT execution of
+the new capture path is part of that control. This is attribution, not a Native
+AOT claim or an additional vote in the complete-suite score. Raw observations
+and frozen compiler hashes:
+`artifacts/benchmarks/head-optimization/editor-prefix/managed-ablation.json`.
+The seven-pair realistic standard-library cold-completion control changed by
+-0.16% paired (3321.52 -> 3214.65 ms p50); it does not enter the admitted
+checkpoint route. Reproduce the component ablation by staging identical managed
+CLI directories, replacing only the baseline `Msync.Compiler.dll` from frozen
+HEAD, and running `tests/Performance/editor_latency.py --baseline BEFORE
+--candidate AFTER --case flat400 --case realistic --samples 7 --seed 127`
+with `DOTNET_TieredCompilation=0` and CPU 12 affinity. The current compiler arm also includes the
+concurrent callable-domain cache change, so the complete native matrix remains
+the acceptance evidence for the combined product.
+
+The real LSP failure journey appends a Bool-annotated binding of a Number field
+after a retained Object declaration and CRLF/comment trivia. Version 2 publishes
+E0203 at the current URI, line 2, characters 4-10, preserving the Bool/Number
+cause. Version 3 clears diagnostics and recovers a Number hover. The lossless
+SQLite session retains E0203 and `prefix.reused_revision=1`:
+`artifacts/benchmarks/head-optimization/editor-prefix/lsp-failure-recovery.sqlite`,
+with checked source/response receipt alongside it as `lsp-failure-recovery.json`.
+Focused revision properties also
+compare source roles, types, EOF completion, navigation, diagnostics and recovery
+against fresh full analysis across empty/LF/CRLF/comment trailing trivia.
+
 This is a source-order checkpoint, not a rule that every function body is
 independent. [rust-analyzer's architecture](https://rust-analyzer.github.io/book/contributing/architecture.html)
 shows why separating global dependencies from body work matters;
@@ -973,3 +1034,68 @@ are retained with the performance artifacts; disposable traces remain under
 [foreground/background completion structure](../../artifacts/benchmarks/scope-storage-consumers-v086/combined/lsp-structure.json).
 Use the checked [LSP lifecycle journey](../../tests/Msync.EndToEnd/lsp_analysis_journey.py)
 for generation/cancellation and refresh controls independently.
+
+## Protocol and prompt projection costs (2026-11-30)
+
+The protocol event loop owns one reusable UTF-8 output workspace and writer.
+Completion alternatives share an immutable serialized edit range, wrapped in
+independent lazy `JsonObject` nodes; changing one item's JSON tree cannot mutate
+another item's range. `Content-Length` is formatted directly into a stack buffer.
+The wire shape, UTF-16 coordinates, cancellation and document-generation rules
+remain unchanged.
+
+Prompt descriptions do not need source-use/visibility indexes. Their observation
+builder therefore selects root projection without constructing those indexes.
+Initializer and template-origin indexes are created on demand, over the node
+count captured at builder construction: later analyzer-generated nodes must not
+replace a bound declaration's original initializer. Field presentation projects
+one concrete field source directly; only real joins construct intersections and
+field-name dictionaries. This removes work rather than deferring it to typing or
+completion. Frozen editor results and all mutable session facts keep their
+existing owners.
+
+A warmed Native AOT growing-session attribution instrumented one ordinary
+submission (number 33) with Callgrind, after 32 uninstrumented submissions.
+Of 13.35 million executed instructions, prompt descriptions consumed 3.60 million
+(27.0% inclusive). Observation projection and presentation accounted for
+1.75/1.81 million; the old general field intersection path alone used 0.92 million.
+These are instruction counts from one control observation, not wall-time shares
+or a measured session speedup. The raw profile and inclusive function inventory
+are retained under `.temp/editor-perf/repl-callgrind/`.
+
+The real LSP response comparison used the standard 400-binding document, with
+initial analysis outside the repeated-request clock. Nine randomized fresh-session
+pairs each checked one first response and 20 identical timed repetitions per
+feature, pinned to CPU 10, with telemetry disabled. Both producer binaries were
+Linux x64 Native AOT from SDK 10.0.403. The control image SHA256 was
+`9a6503ae651c7f75eb9a56d78c5845242a1941fa5ff1348625b34875860da88f`;
+the integrated candidate was
+`31ce956601fa0fb5f84d6848fab33ce44fec52ae167fb1abd6089ff7bafdc4d1`.
+
+| Repeated checked response | Control / candidate median RTT | Median paired change | Faster pairs |
+| --- | ---: | ---: | ---: |
+| Ordinary completion | 9.342 / 6.941 ms | -21.45% | 9/9 |
+| Full semantic tokens | 1.525 / 1.287 ms | -20.78% | 6/9 |
+
+This compares combined presentation/protocol response construction, including
+client decoding; it does not isolate transport changes or replace the full
+edit-burst/session benchmarks. Token timings remain noisy. Raw samples, binary
+identities and the reproducible typed probe are retained in
+`artifacts/benchmarks/head-optimization/editor-host/`.
+
+Separate final-image acceptance passed actual colored PTY editing, history,
+path Tab application, foreground child input ownership, interruption, multiline
+input, restart and EOF, plus the realistic typed LSP and complete flat400 burst.
+An appended Number-to-Bool mismatch reported `E0203` at the current source's exact
+line/range, retained its cause in telemetry, and recovered on the next revision.
+Receipts are `.temp/editor-perf/native-acceptance/` and
+`.temp/editor-perf/native-failure/`.
+
+`lsp.transport.serialize` and `.write` retain response bytes, buffer capacity,
+reuse/allocation outcomes and failure causes under their causal request.
+`lsp.completion` records actual proposal construction and item counts.
+`repl.bindings.describe`/`.flatten` expose prompt preparation instead of leaving
+it outside submission spans. Their compiler children distinguish value
+projection, type-table snapshots, binding presentation and concepts, with source
+identity, scan/work counts and single-source versus joined field decisions.
+These spans are opt-in; disabled recording does not collect the counters.
