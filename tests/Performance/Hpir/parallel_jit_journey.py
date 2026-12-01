@@ -37,18 +37,21 @@ class Case:
         command += [
             self.binary, "--no-config", "--telemetry-level", "diagnostics", "--trace", trace, "run", self.artifact,
         ]
-        result = subprocess.run(
-            command, cwd=self.work, env=env, input=self.input if payload is None else payload, capture_output=True,
-            timeout=90, check=False,
-        )
+        input_file = self.work / f"{name}.stdin"
+        input_file.write_bytes(self.input if payload is None else payload)
+        with input_file.open("rb") as stdin:
+            result = subprocess.run(
+                command, cwd=self.work, env=env, stdin=stdin, capture_output=True,
+                timeout=90, check=False,
+            )
+        (self.work / f"{name}.stdout").write_bytes(result.stdout)
+        (self.work / f"{name}.stderr").write_bytes(result.stderr)
         if not trace.is_file():
             raise RuntimeError(f"No {name} trace from {self.binary}: exit {result.returncode}, stderr={result.stderr!r}")
-        records = [cast(dict[str, Any], json.loads(line)) for line in trace.read_text().splitlines()]
+        records = [cast(dict[str, Any], json.loads(line)) for line in trace.read_text(encoding="utf-8").splitlines()]
         with gzip.open(str(trace) + ".gz", "wb") as target:
             target.write(trace.read_bytes())
         trace.unlink()
-        (self.work / f"{name}.stdout").write_bytes(result.stdout)
-        (self.work / f"{name}.stderr").write_bytes(result.stderr)
         return result, records
 
     def check_output(self, result: subprocess.CompletedProcess[bytes]) -> None:
@@ -96,24 +99,49 @@ def parallel_phases(records: list[dict[str, Any]]) -> dict[str, Any]:
     return {"decision": decision, "partitions": generated, "ready": ready, "machine_codegen_overlapped": True}
 
 
+def prepare_fixture(binary: Path, work: Path, name: str) -> tuple[Path, bytes, bytes]:
+    from cache_journey import workload
+
+    data = workload(name, work, 128)
+    source, portable, bound = (work / f"workload.{suffix}" for suffix in ("msync", "mso", "mexe"))
+    source.write_text(data.source, encoding="utf-8", newline="\n")
+    for step, subject, output in (("compile", source, portable), ("bind-ir", portable, bound)):
+        subprocess.run(
+            (binary, "--no-config", "--no-telemetry", step, subject, "-o", output),
+            cwd=work, check=True, timeout=90,
+        )
+    expected = data.expected.replace("\n", "\r\n") if os.name == "nt" else data.expected
+    return bound, data.stdin.encode("utf-8"), expected.encode("utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--library", type=Path)
     parser.add_argument("--launcher", type=Path, help="Prepend an executable launcher such as /usr/bin/qemu-aarch64")
-    parser.add_argument("--artifact", required=True, type=Path)
-    parser.add_argument("--stdin", required=True, type=Path)
-    parser.add_argument("--expected", required=True, type=Path)
+    parser.add_argument("--fixture", choices=("set-dedup", "bplus-inventory"))
+    parser.add_argument("--artifact", type=Path)
+    parser.add_argument("--stdin", type=Path)
+    parser.add_argument("--expected", type=Path)
     parser.add_argument("--work", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--invalid-input", action="store_true", help="Also test invalid numeric first line and a valid retry")
     args = parser.parse_args()
+    if args.fixture is None and not (args.artifact and args.stdin and args.expected):
+        parser.error("provide --fixture, or all of --artifact, --stdin and --expected")
+    if args.fixture is not None and (args.artifact or args.stdin or args.expected or args.launcher):
+        parser.error("--fixture builds locally without a launcher or pre-built inputs")
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     cache = work / "cache"
     cache.mkdir(mode=0o700)
-    case = Case(args.binary.resolve(), args.library.resolve() if args.library else None, args.artifact.resolve(),
-                args.stdin.read_bytes(), args.expected.read_bytes(), work,
+    binary = args.binary.resolve()
+    if args.fixture is not None:
+        artifact, payload, expected = prepare_fixture(binary, work, args.fixture)
+    else:
+        artifact, payload, expected = args.artifact.resolve(), args.stdin.read_bytes(), args.expected.read_bytes()
+    case = Case(binary, args.library.resolve() if args.library else None, artifact,
+                payload, expected, work,
                 args.launcher.resolve() if args.launcher else None)
     cold, trace = case.execute("cold", "llvm", str(cache))
     case.check_output(cold)
@@ -147,7 +175,7 @@ def main() -> None:
                    output_sha256=sha256(cold.stdout).hexdigest())
     if case.launcher is not None:
         summary["launcher"] = str(case.launcher)
-    args.output.write_text(json.dumps(summary, indent=2) + "\n")
+    args.output.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print("PASS: actual parallel ORC code generation, cache link-only warm run, exact independent output")
 
 

@@ -188,6 +188,11 @@ jobs:
           subprocess.run([sys.executable, 'tests/HpirPipeline/cli_journey.py',
                           '--cli', str(binary.resolve())], check=True)
           if windows:
+              cache_work = Path('.temp/platform-results/language-upgrade/coff-cache')
+              subprocess.run([sys.executable, 'tests/Performance/Hpir/parallel_jit_journey.py',
+                              '--binary', str(binary.resolve()), '--fixture', 'set-dedup',
+                              '--work', str(cache_work), '--output', str(cache_work / 'result.json'),
+                              '--invalid-input'], check=True)
               subprocess.run([sys.executable, 'tests/IO/hpir_windows_detached.py',
                               '--binary', str(binary.resolve()), '--work',
                               '.temp/platform-results/hpir-ntfs'], check=True)

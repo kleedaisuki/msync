@@ -5,7 +5,9 @@
 #include "llvm/ExecutionEngine/Orc/CompileUtils.h"
 #include "llvm/ExecutionEngine/Orc/IRPartitionLayer.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
+#include "llvm/ExecutionEngine/Orc/RTDyldObjectLinkingLayer.h"
 #include "llvm/ExecutionEngine/Orc/SelfExecutorProcessControl.h"
+#include "llvm/ExecutionEngine/SectionMemoryManager.h"
 #include "llvm/Support/ThreadPool.h"
 #include <algorithm>
 #include <array>
@@ -409,6 +411,17 @@ LLVMErrorRef create(LLVMOrcLLJITRef *result, LLVMOrcLLJITBuilderRef builder) {
     return std::make_unique<PooledCompiler>(std::move(target), std::move(first), trace);
   });
   if (auto error = state->prepareForConstruction()) return wrap(std::move(error));
+  if (!state->CreateObjectLinkingLayer && state->JTMB->getTargetTriple().isOSBinFormatCOFF()) {
+    state->setObjectLinkingLayerCreator(
+        [](ExecutionSession &session) -> Expected<std::unique_ptr<ObjectLayer>> {
+          // COFF ADDR32NB requires one ordered code/RO/RW allocation per object.
+          auto layer = std::make_unique<RTDyldObjectLinkingLayer>(
+              session, [](const MemoryBuffer &) { return std::make_unique<SectionMemoryManager>(nullptr, true); });
+          layer->setOverrideObjectFlagsWithResponsibilityFlags(true);
+          layer->setAutoClaimResponsibilityForObjectSymbols(true);
+          return std::unique_ptr<ObjectLayer>(std::move(layer));
+        });
+  }
   Error error = Error::success();
   auto jit = std::make_unique<CoarseJit>(*state, error, *drain, trace);
   if (error) return wrap(std::move(error));

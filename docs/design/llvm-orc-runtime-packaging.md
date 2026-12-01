@@ -94,6 +94,15 @@ the SHA-256 bridge. Both source files and the common CMake injection are carried
 in `share/doc/msync/native-dependencies/llvm-22.1.8/msync-bridge/` and verified
 against their receipt hashes during archive auditing.
 
+On Windows x64, the bridge uses LLVM's reserving section memory manager
+with the existing COFF symbol policy. RuntimeDyld's AMD64 `ADDR32NB`
+relocations require an ordered code/read-only/read-write allocation.
+Without that reservation an authenticated, valid object batch can work
+on its cold compile and terminate a later process at a different memory
+layout. This changes neither the object representation nor cache trust
+boundaries. The release runs the real partitioned Set fixture in separate
+cold and cached processes, then checks the original input error and retry.
+
 The native bridge probe uses the same CodeGen1 target builder and compact
 function pass pipeline as the application. It compiles and executes an ordinary
 one-function module and then a coarse-sized module with six HPIR entries and
