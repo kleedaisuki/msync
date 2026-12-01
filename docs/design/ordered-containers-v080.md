@@ -1,5 +1,11 @@
 # Source-defined ordered containers (v0.8.0)
 
+The indexed native-storage representation described below is the pre-HPIR
+design. Current HPIR containers use ordinary guest Object links, including
+bounded linked page sequences; their logical ordering and occupancy contracts
+still apply. See the [current linked-page search investigation](../benchmarks/linked-page-search-20261130.md)
+for representation-aware lookup, its measurements, and current acceptance.
+
 ## Representation and policy boundary
 
 The canonical families are `containers::BTree`, `BPlusTree`, `Set`, and `Heap`

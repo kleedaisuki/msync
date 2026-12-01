@@ -15,7 +15,6 @@ public static partial class LlvmDeadStoreElimination
             if (instruction is LlvmCallBase) return null;
             return LlvmMemoryLocation.GetOrNone(instruction, layout);
         }
-        private static bool IsRemovable(LlvmInstruction instruction) => instruction is LlvmStoreInstruction { IsUnordered: true };
         private bool InvisibleOnUnwind(LlvmValue value)
         {
             if (!LlvmLicmObjectFacts.IsNotVisibleOnUnwind(value, out bool needsCapture, Metrics)) return false;

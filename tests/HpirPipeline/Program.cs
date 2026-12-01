@@ -165,6 +165,17 @@ if (args is ["live-text-join-test"]) { HpirLiveTextChecks.RunJoins(); return; }
 if (args is ["file-metadata-test"]) { HpirFileMetadataChecks.Run(); return; }
 if (args is ["file-text-test"]) { HpirFileTextChecks.Run(); return; }
 if (args is ["shared-transfer-test"]) { HpirSharedTransferChecks.Run(); return; }
+if (args is ["rootmaps-test"])
+{
+    foreach (int level in new[] { 0, 2 })
+    {
+        Run("loop-swap", swap, 21, level);
+        Run("vector-membership-and-gc", vectorGc, 27, level, collects: true);
+        Run("escaping-closure-gc", escapingClosure, 20047, level, collects: true);
+    }
+    Console.WriteLine("PASS HPIR PHI transfers, borrowed object aliases and escaping closures across actual collections");
+    return;
+}
 
 for (int level = 0; level <= 3; ++level)
 {

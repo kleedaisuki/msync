@@ -146,11 +146,35 @@ public static partial class Compiler
     private static bool OptimizeLlvmStoresCore(LlvmFunction function, LlvmDominatorTree tree,
         LlvmDominatorTree postDominators, CompilationTrace? trace, Dictionary<string, ulong>? metrics)
     {
+        var admission = trace is null ? DseCandidates(function)
+            : trace.MeasureDetailed("optimizer.llvm.memory-cleanup.admission", function, DseCandidates,
+                attributes: FunctionAttributes(function), metrics: static result => new Dictionary<string, ulong>
+                {
+                    ["instructions.scanned"] = (ulong)result.Instructions,
+                    ["candidate.found"] = result.HasStores ? 1UL : 0
+                });
+        if (!admission.HasStores)
+        {
+            if (metrics is not null) metrics["dse.admission.no_removable_store"] = 1;
+            return false;
+        }
         var cycles = new LlvmCycleInfo(function, trace, metrics);
         var alias = new LlvmAAResults(function, tree: tree, metrics: metrics);
         var memory = new LlvmMemorySsa(function, alias, tree, trace, metrics);
         var library = new LlvmTargetLibraryInfo(function.Parent!);
         return LlvmDeadStoreElimination.Run(function, alias, memory, tree, postDominators, library, cycles, trace: trace);
+    }
+
+    private static (bool HasStores, int Instructions) DseCandidates(LlvmFunction function)
+    {
+        int scanned = 0;
+        foreach (var block in function.BasicBlocks)
+        for (var instruction = block.FirstInstruction; instruction is not null; instruction = instruction.Next)
+        {
+            ++scanned;
+            if (LlvmDeadStoreElimination.IsRemovable(instruction)) return (true, scanned);
+        }
+        return (false, scanned);
     }
 
     internal static CompilationSize LlvmSize(LlvmHirLoweringResult graph)

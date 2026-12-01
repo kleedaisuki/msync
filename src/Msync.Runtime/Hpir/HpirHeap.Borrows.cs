@@ -8,6 +8,9 @@ internal sealed unsafe partial class HpirHeap
     private int pointerIndexCapacity, indexedObjects;
     private bool slabsIndexed, objectsIndexed;
     private long borrowCandidates, borrowMatches;
+    private nuint borrowedBase, borrowedExtent;
+    private int borrowedIndex;
+    private long borrowCacheHits, borrowAdjacentHits;
 
     // Generic by-location values can refer to a heap interior or a caller's stack.
     // Resolve only at collection; no side table is written by allocation or ordinary stores.
@@ -16,6 +19,29 @@ internal sealed unsafe partial class HpirHeap
         if (address == 0) return false;
         borrowCandidates++;
         nuint pointer = (nuint)address;
+        if (pointer - borrowedBase <= borrowedExtent)
+        {
+            borrowMatches++;
+            borrowCacheHits++;
+            return Mark((nint)borrowedBase);
+        }
+        // Materialized aggregate tracing commonly visits consecutive object bases.
+        int next = borrowedIndex + 1;
+        if (borrowedBase != 0 && next < slabCount + indexedObjects)
+        {
+            nuint candidate = pointerIndex[next];
+            nuint extent = ((Block*)candidate - 1)->Size - HeaderBytes;
+            if (pointer - candidate <= extent)
+            {
+                borrowedBase = candidate;
+                borrowedExtent = extent;
+                borrowedIndex = next;
+                borrowMatches++;
+                borrowCacheHits++;
+                borrowAdjacentHits++;
+                return Mark((nint)candidate);
+            }
+        }
         if (!objectsIndexed)
         {
             if (!slabsIndexed) IndexSlabs();
@@ -29,6 +55,9 @@ internal sealed unsafe partial class HpirHeap
         // The aligned extent includes padding and one-past, but not the next object's payload.
         if (pointer - baseAddress > ((Block*)baseAddress - 1)->Size - HeaderBytes) return false;
         borrowMatches++;
+        borrowedBase = baseAddress;
+        borrowedExtent = ((Block*)baseAddress - 1)->Size - HeaderBytes;
+        borrowedIndex = index;
         return Mark((nint)baseAddress);
     }
 
@@ -98,5 +127,8 @@ internal sealed unsafe partial class HpirHeap
         slabsIndexed = objectsIndexed = false;
         indexedObjects = 0;
         borrowCandidates = borrowMatches = 0;
+        borrowedBase = borrowedExtent = 0;
+        borrowedIndex = 0;
+        borrowCacheHits = borrowAdjacentHits = 0;
     }
 }

@@ -15,7 +15,30 @@ internal static unsafe class HpirHeapChecks
         ]);
         CheckGraph(heap);
         CheckPressure(heap);
+        CheckBorrowCache();
         Console.WriteLine("HPIR guest heap: exact/transitive and borrowed roots, coalesced reuse, slab pressure and release passed.");
+    }
+
+    private static void CheckBorrowCache()
+    {
+        using var heap = new HpirHeap([new(17, 8, [])]);
+        nint first = heap.Allocate(0).Address, second = heap.Allocate(0).Address;
+        *(long*)(first + 8) = 42;
+        Require(heap.MarkBorrow(first + 1), "borrow cache resolves first owner");
+        Require(!heap.MarkBorrow(first + 31) && !heap.MarkBorrow(first + 32),
+            "cached padding and one-past retain the same marked owner");
+        Require(!heap.MarkBorrow(first + 33), "cached extent excludes the next block header");
+        Require(heap.MarkBorrow(second + 8), "another object retains its distinct identity");
+        HpirHeap.Sweep live = heap.Collect();
+        Require(live.LiveObjects == 2 && live.BorrowCandidates == 5 && live.BorrowMatches == 4
+            && live.BorrowCacheHits == 3 && live.BorrowAdjacentHits == 1 && *(long*)(first + 8) == 42,
+            "successful cache hits preserve borrow accounting and payloads");
+        Require(heap.Collect().ReclaimedObjects == 2 && !heap.MarkBorrow(first + 1),
+            "cache does not retain an object or survive reclamation");
+        nint reused = heap.Allocate(0).Address;
+        Require(reused == first && heap.MarkBorrow(reused + 8) && !heap.MarkBorrow(reused + 16),
+            "address reuse resolves the new object after cache reset");
+        Require(heap.Collect().BorrowCacheHits == 1, "cache accounting resets each collection");
     }
 
     private static void CheckGraph(HpirHeap heap)

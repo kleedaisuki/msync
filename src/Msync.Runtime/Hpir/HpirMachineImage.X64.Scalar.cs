@@ -7,7 +7,7 @@ internal sealed partial class HpirMachineImage
 {
     private sealed partial class X64
     {
-        private void Scalar(HpirFunction function, int pc, HpirInstruction op)
+        private void Scalar(HpirFunction function, int pc, HpirInstruction op, int counter)
         {
             switch (op.Op)
             {
@@ -43,7 +43,7 @@ internal sealed partial class HpirMachineImage
                     Store(op.D, 8);
                     return;
                 case HpirOp.OffsetPointer: Offset(op); return;
-                case HpirOp.RemF64: Remainder(op); return;
+                case HpirOp.RemF64: Remainder(op, counter); return;
                 case HpirOp.NegF64:
                     Load(op.A, 8);
                     Emit(0x48, 0x0f, 0xba, 0xf8, 0x3f); // btc rax, 63
@@ -277,18 +277,6 @@ internal sealed partial class HpirMachineImage
         {
             if (floating) FloatMemory(0x11, 0, operand);
             else Store(operand, 8);
-        }
-
-        private void Remainder(HpirInstruction op)
-        {
-            nint entry = NativeSystemMath.Remainder;
-            if (entry == 0) throw new PlatformNotSupportedException("binary64 remainder requires system fmod");
-            FloatMemory(0x10, 0, op.A);
-            FloatMemory(0x10, 1, op.B);
-            Emit(0x48, 0xb8);
-            Qword(entry);
-            Emit(0xff, 0xd0);
-            FloatMemory(0x11, 0, op.D);
         }
 
         private void FloatCompare(HpirInstruction op, byte predicate, byte order = 0)

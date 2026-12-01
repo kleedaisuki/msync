@@ -54,6 +54,7 @@ internal static class HpirScalarImportChecks
             throw new Exception("Ready HPIR textual Number parsing lost invariant base-prefixed semantics.");
         CheckMachineMath();
         CheckMachineNumberText();
+        HpirRemainderChecks.Run();
 
         HpirProgram failedMath = Compile("$std::math::clamp(0, 1, -1)", 2);
         try { _ = HpirExecutor.Run(failedMath); throw new Exception("HPIR clamp accepted reversed limits."); }

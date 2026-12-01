@@ -1,3 +1,4 @@
+using Msync.Core;
 using Msync.Core.Llvm;
 using Msync.Optimization.Llvm;
 
@@ -14,7 +15,9 @@ internal static class EarlyCseMemorySsaProperties
         var metrics = new Dictionary<string, ulong>();
         var aa = new LlvmAAResults(inaccessible.Function, tree: tree, metrics: metrics);
         using var graph = new LlvmMemorySsa(inaccessible.Function, aa, tree, metrics: metrics);
-        Program.Require(LlvmEarlyCse.Run(inaccessible.Function, true, tree: tree, memorySsa: graph),
+        List<CompilationObservation> observations = [];
+        var trace = new CompilationTrace(observations.Add, includeOptimizerPasses: true);
+        Program.Require(LlvmEarlyCse.Run(inaccessible.Function, true, trace, tree: tree, memorySsa: graph),
             "MSSA EarlyCSE did not change redundant field loads across an inaccessible-memory demand call.");
         Program.Require(inaccessible.Later.Parent is null && inaccessible.Result.Left == inaccessible.Earlier &&
             inaccessible.Result.Right == inaccessible.Earlier && inaccessible.Call.Parent is not null,
@@ -22,10 +25,17 @@ internal static class EarlyCseMemorySsaProperties
         Program.Require(graph.GetMemoryAccess(inaccessible.Later) is null &&
             graph.GetMemoryAccess(inaccessible.Earlier)?.DefiningAccess is not null,
             "EarlyCSE must update, but not dispose, caller-owned MemorySSA.");
+        Program.Require(observations.Single(item => item.Name == "optimizer.pass.llvm-early-cse")
+            .Metrics?.GetValueOrDefault("memoryssa.supplied") == 1,
+            "Caller-owned MemorySSA must remain explicitly attributed as supplied.");
         var clobber = CallFixture(0xfff);
-        LlvmEarlyCse.Run(clobber.Function, true);
+        observations.Clear();
+        LlvmEarlyCse.Run(clobber.Function, true, trace);
         Program.Require(clobber.Later.Parent is not null,
             "A call that can modify the accessed field must remain an actual MSSA clobber.");
+        var demand = observations.Single(item => item.Name == "optimizer.llvm-early-cse.memory-generation");
+        Program.Require(observations.Single(item => item.Name == "optimizer.analysis.llvm-memoryssa").ParentSpanId == demand.SpanId,
+            "Owned MemorySSA construction must belong to its first cross-generation candidate.");
         var capped = CallFixture(12);
         LlvmEarlyCse.Run(capped.Function, true, memorySsaOptimizationCap: 0);
         Program.Require(capped.Later.Parent is not null,
@@ -40,9 +50,14 @@ internal static class EarlyCseMemorySsaProperties
             "Readonly argument-memory calls must use the same source MSSA-generation query across inaccessible writes.");
         var pureCalls = ReadonlyCallFixture();
         pureCalls.Reader.MemoryEffectsAttribute = new(0);
-        LlvmEarlyCse.Run(pureCalls.Function, true);
+        observations.Clear();
+        LlvmEarlyCse.Run(pureCalls.Function, true, trace);
         Program.Require(pureCalls.Later.Parent is null,
             "Readnone call attributes must reach source SimpleValue CSE rather than remaining an obsolete unsupported path.");
+        Program.Require(observations.All(item => item.Name != "optimizer.analysis.llvm-memoryssa")
+            && observations.Single(item => item.Name == "optimizer.pass.llvm-early-cse")
+                .Metrics?.GetValueOrDefault("memoryssa.owned.not_demanded") == 1,
+            "A function without cross-generation memory candidates must not construct MemorySSA.");
         var coroutine = ReadonlyCallFixture();
         coroutine.Function.IsPresplitCoroutine = true;
         LlvmEarlyCse.Run(coroutine.Function, true);

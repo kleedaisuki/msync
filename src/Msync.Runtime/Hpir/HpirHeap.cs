@@ -49,6 +49,7 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
     {
         internal bool Reused => Reservation < 0;
         internal long ReservedBytes => Math.Max(Reservation, 0);
+        internal long ExtentBytes => (long)((Block*)Address - 1)->Size;
     }
 
     // Byte counts describe native blocks (including headers). FreeBytes excludes bump capacity.
@@ -58,6 +59,8 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
     {
         internal int ProcessResultsReleased { get; init; }
         internal int FileReadResultsReleased { get; init; }
+        internal long BorrowCacheHits { get; init; }
+        internal long BorrowAdjacentHits { get; init; }
     }
 
     internal static bool HasLayout(nint address, int layout) => address != 0 && ((Block*)address - 1)->Layout == layout;
@@ -139,16 +142,11 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
 
     private Block* TakeFree(nuint bytes)
     {
-        Block* block = null;
-        for (nuint size = bytes; size <= 64; size += Alignment)
-        {
-            ref Block* bin = ref FreeList(size);
-            if (bin == null) continue;
-            block = bin;
-            bin = block->NextFree;
-            break;
-        }
-        block = block == null ? TakeLarge(bytes) : block;
+        Block* block;
+        if (bytes <= 32 && free32 != null) { block = free32; free32 = block->NextFree; }
+        else if (bytes <= 48 && free48 != null) { block = free48; free48 = block->NextFree; }
+        else if (bytes <= 64 && free64 != null) { block = free64; free64 = block->NextFree; }
+        else block = TakeLarge(bytes);
         if (block == null) return null;
 
         nuint remaining = block->Size - bytes;
@@ -311,7 +309,8 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
         }
         return new(live, liveBytes, reclaimed, reclaimedBytes, freeBytes, released, edges,
             (long)markCapacity * sizeof(Block*) + (long)pointerIndexCapacity * sizeof(nuint),
-            borrowCandidates, borrowMatches, indexedObjects);
+            borrowCandidates, borrowMatches, indexedObjects)
+            { BorrowCacheHits = borrowCacheHits, BorrowAdjacentHits = borrowAdjacentHits };
     }
 
     private Block* SweepSlab(Slab* slab, ref long live, ref long liveBytes,

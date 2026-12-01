@@ -669,6 +669,16 @@ object _Chain {
         index
     },
     at: fn(self, index: Number) {
+        if index >= self::count / 2 {
+            let position = self::count - 1;
+            let node? = _Chain::node(self, self::last);
+            loop {
+                if node is null { return null; };
+                if position == index { return node; };
+                node = _Chain::node(self, node::previous);
+                position = position - 1;
+            }
+        };
         let position = 0;
         let node? = _Chain::node(self, self::first);
         loop {
@@ -887,20 +897,17 @@ object BTree {
     },
     lower: fn(self, node, key?) {
         let node = BTree::node(self, node);
-        let low = 0;
-        let high = _Chain::size(node::keys);
+        let keys = node::keys;
+        let current? = _Chain::node(keys, keys::first);
+        let index = 0;
         loop {
-            if low >= high {
-                break;
+            if current is null { return index; };
+            if not self::order::less(_Chain::value(keys, current), key) {
+                return index;
             };
-            let middle = $std::math::floor((low + high) / 2);
-            if self::order::less(_Chain::get(node::keys, middle), key) {
-                low = middle + 1;
-            } else {
-                high = middle;
-            };
-        };
-        low
+            current = _Chain::node(keys, current::next);
+            index = index + 1;
+        }
     },
     equal: fn(self, left?, right?) {
         not self::order::less(left, right) and not self::order::less(
@@ -1461,30 +1468,31 @@ object BPlusTree {
     },
     lower: fn(self, node, key?) {
         let node = BPlusTree::node(self, node);
-        let low = 0;
-        let high = _Chain::size(node::keys);
+        let keys = node::keys;
+        let current? = _Chain::node(keys, keys::first);
+        let index = 0;
         loop {
-            if low >= high {
-                break;
+            if current is null { return index; };
+            if not self::order::less(_Chain::value(keys, current), key) {
+                return index;
             };
-            let middle = $std::math::floor((low + high) / 2);
-            if self::order::less(_Chain::get(node::keys, middle), key) {
-                low = middle + 1;
-            } else {
-                high = middle;
-            };
-        };
-        low
+            current = _Chain::node(keys, current::next);
+            index = index + 1;
+        }
     },
     child_position: fn(self, node, key?) {
         let node = BPlusTree::node(self, node);
-        let index = BPlusTree::lower(self, node, key);
-        if index < _Chain::size(node::keys) {
-            if BPlusTree::equal(self, _Chain::get(node::keys, index), key) {
-                index = index + 1;
+        let keys = node::keys;
+        let current? = _Chain::node(keys, keys::first);
+        let index = 0;
+        loop {
+            if current is null { return index; };
+            if self::order::less(key, _Chain::value(keys, current)) {
+                return index;
             };
-        };
-        index
+            current = _Chain::node(keys, current::next);
+            index = index + 1;
+        }
     },
     descend: fn(self, key?, path) {
         let current = self::root;
@@ -1505,15 +1513,15 @@ object BPlusTree {
         }
     },
     leaf: fn(self, key?) {
-        let path = _Chain::empty(
-            decltype(
-                object {
-                    node: self::root,
-                    index: 0
-                }
-            )
-        );
-        BPlusTree::descend(self, key, path)
+        let current = self::root;
+        loop {
+            let node = BPlusTree::node(self, current);
+            if node::leaf {
+                return current;
+            };
+            let index = BPlusTree::child_position(self, node, key);
+            current = _Chain::get(node::children, index);
+        }
     },
     get: fn(self, key?) {
         let node = BPlusTree::node(self, BPlusTree::leaf(self, key));
@@ -1528,7 +1536,10 @@ object BPlusTree {
         null
     },
     contains: fn(self, key?) {
-        BPlusTree::get(self, key) is not null
+        let node = BPlusTree::node(self, BPlusTree::leaf(self, key));
+        let index = BPlusTree::lower(self, node, key);
+        index < _Chain::size(node::keys)
+            and BPlusTree::equal(self, _Chain::get(node::keys, index), key)
     },
     size: fn(self) {
         self::count

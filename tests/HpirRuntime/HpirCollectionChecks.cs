@@ -74,6 +74,13 @@ internal static class HpirCollectionChecks
         Require(function.Metrics["gc_collections"] == (ulong)collections.Length
             && function.Metrics["native_heap_objects"] == 33 && function.Metrics["gc_reclaimed_objects"] > 0,
             "attributed heap and collection census");
+        Require(function.Metrics["native_heap_extent_32_objects"] + function.Metrics["native_heap_extent_48_objects"]
+            + function.Metrics["native_heap_extent_64_objects"] + function.Metrics["native_heap_larger_objects"] == 33
+            && function.Metrics["native_heap_bump_objects"] + function.Metrics["native_heap_reused_objects"] == 33,
+            "physical allocation classes and bump/reuse outcomes cover every allocation");
+        Require(collections.All(record => record.Metrics["gc.borrow_owner_lookups"]
+                + record.Metrics["gc.borrow_cache_hits"] == record.Metrics["gc.borrow_candidates"]),
+            "borrow owner lookup/cache outcomes cover every nonnull candidate");
         Require(samples.Any(sample => sample.Name == "vm.native" && sample.Attributes["allocation.layout"] == "3"
             && sample.Attributes.GetValueOrDefault("source.file") == allocation.Source && sample.Metrics["calls"] == 32),
             "allocation import and concrete layout attribution");

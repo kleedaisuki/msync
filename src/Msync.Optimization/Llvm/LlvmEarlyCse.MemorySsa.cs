@@ -26,15 +26,17 @@ public static partial class LlvmEarlyCse
                     ["function.name"] = function.Name,
                     ["memory-ssa"] = useMemorySsa ? "enabled" : "disabled",
                     ["memory-ssa.optimization-cap"] = memorySsaOptimizationCap.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                }, metrics: _ => work.Metrics!);
+                }, metrics: _ => work.CompleteMetrics());
         }
         finally { work.DisposeOwnedMemorySsa(); }
     }
 
     private sealed partial class Work
     {
-        private readonly LlvmMemorySsa? memorySsa;
-        private readonly LlvmMemorySsaUpdater? memorySsaUpdater;
+        private LlvmMemorySsa? memorySsa;
+        private LlvmMemorySsaUpdater? memorySsaUpdater;
+        private readonly bool useMemorySsa;
+        private readonly LlvmAAResults? memorySsaAlias;
         private readonly bool ownsMemorySsa;
         private readonly uint memorySsaOptimizationCap = 500;
         private uint clobberCounter;
@@ -43,19 +45,35 @@ public static partial class LlvmEarlyCse
             LlvmMemorySsa? memorySsa, LlvmAAResults? aa, uint memorySsaOptimizationCap) : this(function, tree, trace)
         {
             this.memorySsaOptimizationCap = memorySsaOptimizationCap;
+            this.useMemorySsa = useMemorySsa;
+            memorySsaAlias = aa;
             if (!useMemorySsa) return;
-            if (memorySsa is null)
-            {
-                aa ??= new LlvmAAResults(function, Layout, tree, Metrics);
-                memorySsa = new LlvmMemorySsa(function, aa, tree, trace, Metrics);
-                ownsMemorySsa = true;
-            }
+            ownsMemorySsa = memorySsa is null;
             this.memorySsa = memorySsa;
-            memorySsaUpdater = new(memorySsa);
+            if (memorySsa is not null) memorySsaUpdater = new(memorySsa);
         }
 
         internal void DisposeOwnedMemorySsa()
-        { if (ownsMemorySsa) memorySsa!.Dispose(); }
+        { if (ownsMemorySsa) memorySsa?.Dispose(); }
+
+        internal IReadOnlyDictionary<string, ulong> CompleteMetrics()
+        {
+            var metrics = Metrics!;
+            metrics["memoryssa.owned.constructed"] = ownsMemorySsa && memorySsa is not null ? 1UL : 0;
+            metrics["memoryssa.owned.not_demanded"] = ownsMemorySsa && memorySsa is null ? 1UL : 0;
+            metrics["memoryssa.supplied"] = useMemorySsa && !ownsMemorySsa ? 1UL : 0;
+            return metrics;
+        }
+
+        private void DemandMemorySsa()
+        {
+            if (memorySsa is not null) return;
+            // Before the first cross-generation candidate, generation numbers
+            // answer every query. Build over the surviving IR; CFG is preserved.
+            var alias = memorySsaAlias ?? new LlvmAAResults(function, Layout, tree, Metrics);
+            memorySsa = new LlvmMemorySsa(function, alias, tree, trace, Metrics);
+            memorySsaUpdater = new(memorySsa);
+        }
 
         private bool IsSameMemoryGeneration(uint earlierGeneration, uint laterGeneration,
             LlvmInstruction earlier, LlvmInstruction later)
@@ -63,7 +81,7 @@ public static partial class LlvmEarlyCse
             Count("memory_generation.queries");
             if (earlierGeneration == laterGeneration)
             { Count("memory_generation.same_generation"); return true; }
-            if (memorySsa is null)
+            if (!useMemorySsa)
             { Count("memory_generation.no_memoryssa"); return false; }
             if (trace is null) return IsSameMemoryGenerationWithSsa(earlier, later);
             var attributes = new Dictionary<string, string>
@@ -87,6 +105,7 @@ public static partial class LlvmEarlyCse
 
         private bool IsSameMemoryGenerationWithSsa(LlvmInstruction earlier, LlvmInstruction later)
         {
+            DemandMemorySsa();
             var earlierAccess = memorySsa!.GetMemoryAccess(earlier);
             if (earlierAccess is null) { Count("memory_generation.earlier_without_access"); return true; }
             var laterAccess = memorySsa.GetMemoryAccess(later);
@@ -110,7 +129,11 @@ public static partial class LlvmEarlyCse
 
         private void RemoveMemorySsa(LlvmInstruction instruction)
         {
-            if (memorySsaUpdater is null) return;
+            if (memorySsaUpdater is null)
+            {
+                if (useMemorySsa) Count("memoryssa.deferred.erases");
+                return;
+            }
             if (Metrics is not null)
                 Count(memorySsa!.GetMemoryAccess(instruction) is null ? "memoryssa.remove.no_access" : "memoryssa.remove.access");
             memorySsaUpdater.RemoveMemoryAccess(instruction, optimizePhis: true);

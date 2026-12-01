@@ -17,6 +17,8 @@ internal sealed partial class HpirMachineImage
                 return true;
             }
             if (import.Service == HpirService.Path) return NativePathText(import, arguments, result);
+            if (import.Service == HpirService.String)
+                return CompareShortText(pc, (HpirStringOp)import.Binding, arguments, result);
             if (import.Service != HpirService.HasLayout) return ReadyMath(import, arguments, result);
             Load(arguments[0], 8);
             Emit(0x48, 0x85, 0xc0); // test rax, rax; a null payload already has a zero AL

@@ -14,97 +14,61 @@ public static partial class LlvmHpirLowerer
         {
             if (safepointInstructions.Count == 0) return [];
             var sites = safepointInstructions.ToLookup(pair => pair.Site, pair => pair.PC);
-            var inputs = function.BasicBlocks.ToDictionary(block => block, _ => new HashSet<LlvmValue>());
-            var live = new HashSet<LlvmValue>();
-            int passes = 0, visits = 0;
-            bool changed;
-            do
+            var flow = trace is null ? new RootFlow(this, function, sites)
+                : trace.MeasureDetailed("compiler.hpir.roots.prepare", (Owner: this, Function: function, Sites: sites),
+                    static state => new RootFlow(state.Owner, state.Function, state.Sites),
+                    attributes: new Dictionary<string, string> { ["function.name"] = function.Name },
+                    metrics: static state => state.PreparationMetrics());
+            if (trace is null) flow.Solve();
+            else trace.Run("compiler.hpir.roots.solve", (Flow: flow, Trace: trace), static state =>
             {
-                changed = false;
-                ++passes;
-                for (int index = function.BasicBlocks.Count - 1; index >= 0; --index)
-                {
-                    var block = function.BasicBlocks[index];
-                    ++visits;
-                    ExitRoots(block, live, inputs);
-                    ScanRoots(block, live);
-                    if (inputs[block].SetEquals(live)) continue;
-                    inputs[block].Clear();
-                    inputs[block].UnionWith(live);
-                    changed = true;
-                }
-            } while (changed);
-
-            var maps = new List<HpirRootMap>(sites.Count);
-            foreach (var block in function.BasicBlocks)
-            {
-                if (!block.Instructions.Any(sites.Contains)) continue;
-                ExitRoots(block, live, inputs);
-                ScanRoots(block, live, sites, maps);
-            }
-            trace?.Metric("rootmaps.blocks.visited", visits);
-            trace?.Metric("rootmaps.dataflow_passes", passes);
+                state.Flow.Solve();
+                state.Trace.Metric("blocks.transferred", state.Flow.Transfers);
+                state.Trace.Metric("dataflow.passes", state.Flow.Passes);
+                state.Trace.Metric("bitset.words_per_block", state.Flow.Words);
+            }, attributes: new Dictionary<string, string> { ["function.name"] = function.Name });
+            var maps = trace is null ? PublishRoots(flow, sites)
+                : trace.MeasureDetailed("compiler.hpir.roots.publish", (Owner: this, Flow: flow, Sites: sites),
+                    static state => state.Owner.PublishRoots(state.Flow, state.Sites),
+                    attributes: new Dictionary<string, string> { ["function.name"] = function.Name });
+            trace?.Metric("rootmaps.blocks.visited", flow.Transfers);
+            trace?.Metric("rootmaps.dataflow_passes", flow.Passes);
             trace?.Metric("rootmaps.safepoints", maps.Count);
             trace?.Metric("rootmaps.base_roots", maps.Sum(map => map.RootOffsets.Length));
             trace?.Metric("rootmaps.borrowed_roots", maps.Sum(map => map.BorrowOffsets.Length));
             return maps.OrderBy(map => map.Instruction).ToArray();
         }
 
-        private void ExitRoots(LlvmBasicBlock block, HashSet<LlvmValue> live,
-            Dictionary<LlvmBasicBlock, HashSet<LlvmValue>> inputs)
+        private List<HpirRootMap> PublishRoots(RootFlow flow, ILookup<LlvmInstruction, int> sites)
         {
-            live.Clear();
-            if (block.LastInstruction is not { IsTerminator: true } terminal) return;
-            for (int edge = 0; edge < terminal.SuccessorCount; ++edge)
+            var maps = new List<HpirRootMap>(sites.Count);
+            foreach (var block in flow.Blocks)
             {
-                var successor = terminal.GetSuccessor(edge);
-                live.UnionWith(inputs[successor]);
-                for (var instruction = successor.FirstInstruction; instruction is LlvmPhiInstruction phi; instruction = instruction.Next)
+                if (!block.HasSites) continue;
+                flow.Exit(block);
+                for (int index = block.Instructions.Length - 1; index >= 0; --index)
                 {
-                    int index = phi.GetBasicBlockIndex(block);
-                    if (index >= 0) UseRoot(live, phi.GetIncomingValue(index));
+                    var instruction = block.Instructions[index];
+                    flow.Transfer(instruction);
+                    foreach (int pc in sites[instruction.Site]) maps.Add(MakeRootMap(pc, flow.LiveValues()));
                 }
             }
+            return maps;
         }
 
-        private void ScanRoots(LlvmBasicBlock block, HashSet<LlvmValue> live,
-            ILookup<LlvmInstruction, int>? sites = null, List<HpirRootMap>? maps = null)
+        private LlvmValue? RootUse(LlvmValue value)
         {
-            for (var instruction = block.LastInstruction; instruction is not null; instruction = instruction.Previous)
-            {
-                live.Remove(instruction);
-                if (instruction is LlvmPhiInstruction) continue;
-                if (instruction is LlvmCallInstruction call)
-                {
-                    foreach (var argument in call.Arguments) UseRoot(live, argument);
-                }
-                else
-                {
-                    for (int index = 0; index < instruction.OperandCount; ++index)
-                        UseRoot(live, instruction.GetOperand(index)!);
-                }
-                if (sites is not null)
-                    foreach (int pc in sites[instruction]) maps!.Add(MakeRootMap(pc, live));
-            }
-        }
-
-        private void UseRoot(HashSet<LlvmValue> live, LlvmValue value)
-        {
-            if (value is LlvmConstant) return;
+            if (value is LlvmConstant) return null;
             if (value is LlvmCallInstruction cursor
                 && (numericCursors.ContainsKey(cursor) || liveTextCursors?.Contains(cursor) == true
-                    || vectorCursors.TryGetValue(cursor, out var vector) && vector.Offset < 0)) return;
+                    || vectorCursors.TryGetValue(cursor, out var vector) && vector.Offset < 0)) return null;
             if (value is LlvmCallInstruction format && deferredFormats?.TryGetValue(format, out var formatted) == true)
-            {
-                UseRoot(live, formatted);
-                return;
-            }
-            if (FutureRoot(value) || UnionCell(value) || geometry.IsGuestPointer(value.Type) || Aggregate(value.Type)
-                && geometry.Leaves(value.Type).Any(leaf => geometry.IsGuestPointer(leaf.Type)))
-                live.Add(value);
+                return RootUse(formatted);
+            return FutureRoot(value) || UnionCell(value) || geometry.IsGuestPointer(value.Type) || Aggregate(value.Type)
+                && geometry.Leaves(value.Type).Any(leaf => geometry.IsGuestPointer(leaf.Type)) ? value : null;
         }
 
-        private HpirRootMap MakeRootMap(int pc, HashSet<LlvmValue> live)
+        private HpirRootMap MakeRootMap(int pc, IEnumerable<LlvmValue> live)
         {
             var exact = new SortedSet<int>();
             var borrowed = new SortedSet<int>();

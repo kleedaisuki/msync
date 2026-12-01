@@ -12,6 +12,9 @@ public sealed record LlvmDseOptions(uint MaxDomConditionDepth = 1024, uint Defin
 
 public static partial class LlvmDeadStoreElimination
 {
+    // Every represented DSE rewrite removes or merges an unordered store.
+    public static bool IsRemovable(LlvmInstruction instruction) => instruction is LlvmStoreInstruction { IsUnordered: true };
+
     public static bool Run(LlvmFunction function, LlvmAAResults alias, LlvmMemorySsa memorySsa,
         LlvmDominatorTree dominators, LlvmDominatorTree postDominators, LlvmTargetLibraryInfo library,
         LlvmCycleInfo cycles, LlvmDseOptions? options = null, CompilationTrace? trace = null)

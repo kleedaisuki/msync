@@ -6,6 +6,10 @@ or a permanent scorecard. Choose the affected journeys before running a matrix.
 
 ## Current baseline
 
+The [compiler/runtime follow-up](docs/benchmarks/compiler-runtime-deep-optimization.md)
+compares against the preceding optimized image, with fresh compilation,
+same-artifact runtime controls, and 45 checked application-route cells.
+
 The [0.9.6 HEAD-to-candidate comparison](docs/benchmarks/head-optimization.md)
 reports all six default groups, all three application routes, and both
 OpenSSH loopback directions against an exact, same-SDK Native AOT baseline.

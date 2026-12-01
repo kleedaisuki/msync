@@ -66,11 +66,13 @@ public sealed partial class RuntimeProfile
         private readonly Dictionary<(int Site, int Target), ulong>? edges = sites ? [] : null;
         private readonly Dictionary<(int Site, int Target), ulong> calls = [];
         private readonly Dictionary<(int Site, HpirService Service, int Binding), (ulong Calls, ulong Inline)> imports = [];
+        private readonly Dictionary<int, (ulong Integer, ulong System)> remainders = [];
         private long segmentAllocations, segmentReentries, reserved, released;
         private ulong entered, returned, machineInstructions, machineEntries, machineCalls, machineReturns;
         private long heapObjects, heapPayload, heapReserved, heapReused, collections, stackScans, roots, borrows, rootObjects;
+        private ulong heap32, heap48, heap64, heapLarger;
         private long reclaimedObjects, reclaimedBytes, releasedBytes, tracedEdges, workspacePeak, liveBytesPeak;
-        private long borrowCandidates, borrowMatches, indexedObjects;
+        private long borrowCandidates, borrowMatches, borrowCacheHits, borrowAdjacentHits, indexedObjects;
         private long textReused, textAsciiCase, textUnicodeCase;
         private long textJoinItems, textJoinCodeUnits, formattedFields, formattedUnits;
         private long textRangeYields, textRangeExhaustions, textRangeCodeUnits;
@@ -134,6 +136,13 @@ public sealed partial class RuntimeProfile
 
         internal void StringReuse() => textReused++;
 
+        internal void MachineRemainder(int site, ulong integer, ulong system)
+        {
+            ref var count = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(remainders, site, out _);
+            count.Integer += integer;
+            count.System += system;
+        }
+
         internal void NumberTextParse(NumberTextPath path, ulong hits = 1)
         {
             if (path == NumberTextPath.ShortInteger) numberParseShortInteger += hits;
@@ -189,6 +198,13 @@ public sealed partial class RuntimeProfile
             heapPayload += payload;
             heapReserved += allocation.ReservedBytes;
             if (allocation.Reused) heapReused++;
+            switch (allocation.ExtentBytes)
+            {
+                case 32: heap32++; break;
+                case 48: heap48++; break;
+                case 64: heap64++; break;
+                default: heapLarger++; break;
+            }
         }
 
         internal void Collection(int frames, int locations, int borrowLocations, int marked, HpirHeap.Sweep sweep)
@@ -204,6 +220,8 @@ public sealed partial class RuntimeProfile
             tracedEdges += sweep.TracedEdges;
             borrowCandidates += sweep.BorrowCandidates;
             borrowMatches += sweep.BorrowMatches;
+            borrowCacheHits += sweep.BorrowCacheHits;
+            borrowAdjacentHits += sweep.BorrowAdjacentHits;
             indexedObjects += sweep.IndexedObjects;
             workspacePeak = Math.Max(workspacePeak, sweep.TraceWorkspaceBytes);
             liveBytesPeak = Math.Max(liveBytesPeak, sweep.LiveBytes);
@@ -228,6 +246,10 @@ public sealed partial class RuntimeProfile
             heapPayload += added.heapPayload;
             heapReserved += added.heapReserved;
             heapReused += added.heapReused;
+            heap32 += added.heap32;
+            heap48 += added.heap48;
+            heap64 += added.heap64;
+            heapLarger += added.heapLarger;
             collections += added.collections;
             stackScans += added.stackScans;
             roots += added.roots;
@@ -239,6 +261,8 @@ public sealed partial class RuntimeProfile
             tracedEdges += added.tracedEdges;
             borrowCandidates += added.borrowCandidates;
             borrowMatches += added.borrowMatches;
+            borrowCacheHits += added.borrowCacheHits;
+            borrowAdjacentHits += added.borrowAdjacentHits;
             indexedObjects += added.indexedObjects;
             textReused += added.textReused;
             textJoinItems += added.textJoinItems;
@@ -264,6 +288,7 @@ public sealed partial class RuntimeProfile
             for (int i = 0; i < opcodes.Length; i++) opcodes[i] += added.opcodes[i];
             foreach (var pair in added.calls) Count(calls, pair.Key, pair.Value);
             foreach (var (site, counts) in added.imports) AddImport(site, counts.Calls, counts.Inline);
+            foreach (var (site, counts) in added.remainders) MachineRemainder(site, counts.Integer, counts.System);
             if (instructions is not null)
                 foreach (var pair in added.instructions!) Count(instructions, pair.Key, pair.Value);
             if (edges is not null)
@@ -299,6 +324,9 @@ public sealed partial class RuntimeProfile
                 ["call_arguments_copied"] = arguments, ["call_physical_argument_bytes"] = argumentBytes,
                 ["native_heap_objects"] = (ulong)heapObjects, ["native_heap_payload_bytes"] = (ulong)heapPayload,
                 ["native_heap_reserved_bytes"] = (ulong)heapReserved, ["native_heap_reused_objects"] = (ulong)heapReused,
+                ["native_heap_bump_objects"] = (ulong)(heapObjects - heapReused),
+                ["native_heap_extent_32_objects"] = heap32, ["native_heap_extent_48_objects"] = heap48,
+                ["native_heap_extent_64_objects"] = heap64, ["native_heap_larger_objects"] = heapLarger,
                 ["text_inputs_reused"] = (ulong)textReused, ["text_ascii_case"] = (ulong)textAsciiCase,
                 ["text_join_items"] = (ulong)textJoinItems, ["text_join_code_units"] = (ulong)textJoinCodeUnits,
                 ["text_format_fields"] = (ulong)formattedFields, ["text_format_code_units"] = (ulong)formattedUnits,
@@ -317,6 +345,9 @@ public sealed partial class RuntimeProfile
                 ["gc_reclaimed_objects"] = (ulong)reclaimedObjects, ["gc_reclaimed_bytes"] = (ulong)reclaimedBytes,
                 ["gc_released_bytes"] = (ulong)releasedBytes, ["gc_traced_edges"] = (ulong)tracedEdges,
                 ["gc_borrow_candidates"] = (ulong)borrowCandidates, ["gc_borrow_matches"] = (ulong)borrowMatches,
+                ["gc_borrow_cache_hits"] = (ulong)borrowCacheHits,
+                ["gc_borrow_adjacent_hits"] = (ulong)borrowAdjacentHits,
+                ["gc_borrow_owner_lookups"] = (ulong)(borrowCandidates - borrowCacheHits),
                 ["gc_indexed_objects"] = (ulong)indexedObjects,
                 ["gc_workspace_peak_bytes"] = (ulong)workspacePeak, ["gc_live_peak_bytes"] = (ulong)liveBytesPeak
             }));
@@ -328,6 +359,12 @@ public sealed partial class RuntimeProfile
                     samples.Add(new("vm.edge", SiteOperand(edge.Site, "target.instruction", edge.Target), new() { ["hits"] = hits }));
             foreach (var (call, hits) in calls.OrderBy(static pair => pair.Key))
                 samples.Add(new("vm.call", SiteOperand(call.Site, "target.function.id", call.Target), new() { ["hits"] = hits }));
+            foreach (var (site, counts) in remainders.OrderBy(static pair => pair.Key))
+                samples.Add(new("vm.number.remainder", Site(site, "RemF64"), new()
+                {
+                    ["integer_hits"] = counts.Integer, ["system_hits"] = counts.System,
+                    ["hits"] = counts.Integer + counts.System
+                }));
             foreach (var (import, counts) in imports.OrderBy(static pair => pair.Key))
             {
                 var site = SiteOperand(import.Site, "native.binding", import.Binding);

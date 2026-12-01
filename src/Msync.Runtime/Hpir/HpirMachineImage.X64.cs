@@ -45,6 +45,7 @@ internal sealed partial class HpirMachineImage
         internal void Function(int id, HpirFunction function, int firstCounter)
         {
             HpirInstruction[] instructions = function.Instructions;
+            PrepareNumericConstants(instructions);
             var labels = new int[instructions.Length];
             functionLabels[id - first] = labels;
             MarkBranchTargets(instructions, labels);
@@ -82,7 +83,7 @@ internal sealed partial class HpirMachineImage
                 {
                     case HpirOp.Jump: Edge(pc, op.A, counter + 1, branches, fallthrough: true); break;
                     case HpirOp.Branch: Branch(pc, op, counter, branches); break;
-                    default: Scalar(function, pc, op); break;
+                    default: Scalar(function, pc, op, counter); break;
                 }
             }
             foreach ((int patch, int target) in branches) Patch(patch, labels[target]);

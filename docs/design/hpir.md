@@ -253,6 +253,26 @@ or a reconstruction of producer flow facts. See
 [copy-and-patch](https://arxiv.org/abs/2011.13127) for related baseline
 code generation techniques.
 
+Remainder selection can use a `ConstU64` prologue entry as a candidate
+divisor without treating that entry as an alias proof. The emitted site
+checks the actual divisor bits, then admits a dividend only when its
+signed-64-bit conversion round-trips exactly (with unordered values
+excluded). For positive integral divisors through 2^63, unsigned magnitude
+reduction uses a mask for powers of two or multiplication-high by
+`floor(2^64 / divisor)` and one quotient correction. The result restores
+the dividend's sign, including negative zero. Fractional, nonfinite,
+out-of-domain or changed-divisor operands reach the unchanged system
+`fmod` call with their original floating-point operands. No producer
+facts are reconstructed and the physical instruction/wire format stays
+the same. Emission records the selected sites and scanned constants;
+`vm.number.remainder` retains actual integer/system outcomes at each
+native HPIR source site.
+The integer reduction follows the reciprocal-multiplication family in
+[Granlund and Montgomery](https://gmplib.org/~tege/divcnst-pldi94.pdf),
+keeping one correction rather than introducing a second 32-bit proof
+domain. It does not replace floating remainder with a rounded
+divide/multiply/subtract expression.
+
 Short runs and unsupported executable-page platforms keep using the
 physical interpreter. `MSYNC_JIT=off` and its `linked` alias retain
 physical execution; `force` is the explicit eager measurement control,
@@ -388,6 +408,8 @@ mark/sweep. A block carries its extent and concrete layout ID, not a CLR
 object descriptor. Sweeping coalesces holes, resets the unused tail of the
 active slab, and releases empty inactive slabs; oversized blocks use
 separate slabs. Reused payloads are cleared before publication.
+The 32/48/64-byte free bins are checked directly in the same preference order;
+larger candidates retain the general free list and existing split policy.
 
 A known base uses the block header directly. A by-location argument or
 captured field that may hold an interior pointer or a stack borrow instead
@@ -400,6 +422,11 @@ ordinary read, write or call performs that lookup, and no mutator updates a
 per-object address index. Guest work crossing an asynchronous boundary
 must publish roots through the owner, rather than mutate this heap from a
 host worker.
+Within one collection, a checked owner/successor cursor reuses sequential
+aggregate-tracing locality before the general binary search. The cursor uses
+the same extent/one-past bounds, retains no object, and is reset with the index
+after sweeping. [Allocator and owner-lookup evidence](../benchmarks/heap-allocation-gc-20261130.md)
+separates its actual lookup work from the workload-specific allocator timings.
 
 Named Scope declarations are physical globals, not a distinct object ABI.
 Each referenced declaration links one allocation of its already selected

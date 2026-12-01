@@ -164,6 +164,9 @@ internal readonly struct HpirDiagnostics(HpirProgram program, RuntimeProfile.Hpi
         scope.SetMetric("gc.traced_edges", sweep.TracedEdges);
         scope.SetMetric("gc.borrow_candidates", sweep.BorrowCandidates);
         scope.SetMetric("gc.borrow_matches", sweep.BorrowMatches);
+        scope.SetMetric("gc.borrow_cache_hits", sweep.BorrowCacheHits);
+        scope.SetMetric("gc.borrow_adjacent_hits", sweep.BorrowAdjacentHits);
+        scope.SetMetric("gc.borrow_owner_lookups", sweep.BorrowCandidates - sweep.BorrowCacheHits);
         scope.SetMetric("gc.indexed_objects", sweep.IndexedObjects);
         scope.SetMetric("gc.workspace_bytes", sweep.TraceWorkspaceBytes);
         if (sweep.ProcessResultsReleased != 0)

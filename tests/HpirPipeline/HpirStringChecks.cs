@@ -61,10 +61,50 @@ internal static class HpirStringChecks
             try { _ = HpirExecutor.Run(invalid); throw new Exception("HPIR accepted an out-of-range Unicode scalar index."); }
             catch (MsyncException error) when (error.Span?.Source == SourceName
                 && error.Message.Contains("String length 1 (Unicode scalar values)", StringComparison.Ordinal)) { }
+            CompareShortText();
             Collection();
         }
         finally { CultureInfo.CurrentCulture = saved; }
         Console.WriteLine("PASS HPIR ready String: Unicode scalar, ordinal and full casing semantics O0–O3");
+    }
+
+    private static void CompareShortText()
+    {
+        if (!HpirMachineImage.IsSupported) return;
+        const string source = """
+            let s = $std::string;
+            let io = $std::io;
+            for row in io::stdin_lines() {
+                io::println((row == "a🧪b") as String);
+                io::println((row != "123456789") as String);
+                io::println(s::starts_with(row, "12345678") as String);
+                io::println(s::starts_with(row, "123456789") as String);
+                io::println(s::starts_with(row, "") as String);
+            };
+            """;
+        string[] rows = ["", "a", "a🧪b", "a🧫b", "a🧪c", "1234567", "12345678", "123456789", "123456789🧪", "123456788"];
+        string expected = string.Join('\n', rows.SelectMany(row => new[]
+        {
+            row == "a🧪b", row != "123456789", row.StartsWith("12345678", StringComparison.Ordinal),
+            row.StartsWith("123456789", StringComparison.Ordinal), true
+        }).Select(static value => value ? "true" : "false")) + "\n";
+        HpirProgram program = Compile(source, 2);
+        using var machine = HpirMachineImage.Compile(program, observe: true);
+        using StringReader input = new(string.Join('\n', rows) + "\n");
+        using StringWriter output = new(CultureInfo.InvariantCulture) { NewLine = "\n" };
+        var profile = new RuntimeProfile(instructionSites: true);
+        _ = HpirExecutor.RunMachineCandidate(machine, new(Output: output) { Input = input, Profile = profile });
+        var samples = profile.Drain();
+        if (output.ToString() != expected
+            || Inline("string.equal") != rows.Length
+            || Inline("string.not_equal") != rows.Count(static row => row.Length != 9)
+            || Inline("string.starts_with") != 2 * rows.Length + rows.Count(static row => row.Length < 9))
+            throw new InvalidOperationException($"Machine String comparison changed the ordinal result or inline census:\n{output}");
+
+        int Inline(string name) => samples
+            .Where(sample => sample.Name == "vm.native" && sample.Attributes["native.name"] == name
+                && sample.Attributes.GetValueOrDefault("source.file") == SourceName)
+            .Sum(sample => (int)sample.Metrics.GetValueOrDefault("machine_inline_calls"));
     }
 
     private static void Collection()

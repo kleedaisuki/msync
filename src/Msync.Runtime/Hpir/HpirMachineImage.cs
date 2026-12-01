@@ -89,6 +89,10 @@ internal sealed unsafe partial class HpirMachineImage : IDisposable
             trace?.SetMetric("guest.direct_late_sites", emitter.LateCallSites);
             trace?.SetMetric("scalar.forwarded_operands", emitter.ForwardedOperands);
             trace?.SetMetric("scalar.elided_stores", emitter.ElidedStores);
+            trace?.SetMetric("number.constants_scanned", emitter.NumericConstantsScanned);
+            trace?.SetMetric("number.remainder_integer_sites", emitter.RemainderIntegerSites);
+            trace?.SetMetric("number.remainder_power_of_two_sites", emitter.RemainderPowerOfTwoSites);
+            trace?.SetMetric("number.remainder_system_sites", emitter.RemainderSystemSites);
             PublishPage(emitter, bytes, first, count, timeline);
         }
         catch (Exception failure)
@@ -120,6 +124,10 @@ internal sealed unsafe partial class HpirMachineImage : IDisposable
             int inline = emitter.InlineServiceSites;
             int forwarding = emitter.ForwardedOperands;
             int stores = emitter.ElidedStores;
+            int constants = emitter.NumericConstantsScanned;
+            int integerRemainders = emitter.RemainderIntegerSites;
+            int powerRemainders = emitter.RemainderPowerOfTwoSites;
+            int systemRemainders = emitter.RemainderSystemSites;
             emitter.Function(id, function, counterStarts?[id] ?? 0);
             body.SetMetric("instructions", function.Instructions.Length);
             body.SetMetric("code.bytes", emitter.Length - start);
@@ -129,6 +137,10 @@ internal sealed unsafe partial class HpirMachineImage : IDisposable
             body.SetMetric("guest.inline_service_sites", emitter.InlineServiceSites - inline);
             body.SetMetric("scalar.forwarded_operands", emitter.ForwardedOperands - forwarding);
             body.SetMetric("scalar.elided_stores", emitter.ElidedStores - stores);
+            body.SetMetric("number.constants_scanned", emitter.NumericConstantsScanned - constants);
+            body.SetMetric("number.remainder_integer_sites", emitter.RemainderIntegerSites - integerRemainders);
+            body.SetMetric("number.remainder_power_of_two_sites", emitter.RemainderPowerOfTwoSites - powerRemainders);
+            body.SetMetric("number.remainder_system_sites", emitter.RemainderSystemSites - systemRemainders);
         }
         catch (Exception failure)
         {
@@ -247,6 +259,8 @@ internal sealed unsafe partial class HpirMachineImage : IDisposable
                     }
                     else if (instruction.Op == HpirOp.Return)
                         counts.MachineReturn(hits);
+                    else if (instruction.Op == HpirOp.RemF64)
+                        counts.MachineRemainder(pc, current[1], current[2]);
                 }
             }
         }
