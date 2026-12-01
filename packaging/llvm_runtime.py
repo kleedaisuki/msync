@@ -118,13 +118,16 @@ def configure_msvc() -> None:
     if not installation:
         raise ValueError("LLVM runtime build needs Visual Studio's x64 C++ toolchain")
     script: Path = Path(installation) / "Common7/Tools/VsDevCmd.bat"
-    environment: str = subprocess.check_output(
-        ["cmd", "/d", "/s", "/c", f'""{script}" -no_logo -arch=amd64 && set"'], text=True
-    )
+    shell: str = os.environ.get("ComSpec", "cmd.exe")
+    # cmd.exe owns the quoting after /c; list2cmdline would backslash-escape those quotes.
+    command: str = f'{subprocess.list2cmdline([shell])} /d /s /c ""{script}" -no_logo -arch=amd64 && set"'
+    environment: str = subprocess.check_output(command, text=True)
     for line in environment.splitlines():
         if "=" in line and not line.startswith("="):
             name, value = line.split("=", 1)
             os.environ[name] = value
+    if shutil.which("cl") is None or shutil.which("dumpbin") is None:
+        raise ValueError(f"{script} did not expose the x64 C++ toolchain")
 
 
 def source_tree() -> Path:
