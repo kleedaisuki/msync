@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import re
 import subprocess
 import tempfile
@@ -160,7 +161,9 @@ def contextual_branch(binary: tuple[str, ...], root: Path) -> None:
     assert chosen.read_bytes() == b"new live bytes" and not (elsewhere / "chosen.txt").exists()
 
 
-def promotion(binary: tuple[str, ...], root: Path) -> None:
+def promotion(binary: tuple[str, ...], root: Path, *, machine_backend: str | None = None) -> None:
+    backend = machine_backend or ("x64" if platform.machine().lower() in ("x86_64", "amd64") else "llvm")
+    assert backend in ("x64", "llvm"), backend
     cli = (*binary, "--no-config", "--color", "never")
     source, portable, bound = (root / f"adaptive.{suffix}" for suffix in ("msync", "mso", "mexe"))
     source.write_text(PROMOTION_SOURCE, encoding="utf-8")
@@ -181,14 +184,16 @@ def promotion(binary: tuple[str, ...], root: Path) -> None:
         promoted = [item for item in records if item["name"] == "hpir.machine.promote"]
         if decided == "promoted":
             assert promoted and all(span["parent_span_id"] == execute["span_id"] for span in promoted)
+            assert execute["attributes"]["jit.backend"] == backend
+            assert all(span["attributes"]["jit.backend"] == backend for span in promoted)
             if policy == "auto":
                 emitted = [item for item in records if item["name"] == "hpir.machine.emit.function"]
                 function_ids = {item["attributes"]["function.id"] for item in emitted}
                 assert len(function_ids) == len(emitted) == len(promoted)
             else:
                 assert len(promoted) == 1
-            engine = "machine.x64" if policy == "force" else "physical.interpreter+machine.x64"
-            assert execute["attributes"]["dispatch.engine"] == engine
+            engine = f"machine.{backend}" if policy == "force" else f"physical.interpreter+machine.{backend}"
+            assert execute["attributes"]["dispatch.engine"] == engine, execute["attributes"]
         elif decided != "unavailable":
             assert not promoted
     assert decisions["off", 50_000] == "off", decisions

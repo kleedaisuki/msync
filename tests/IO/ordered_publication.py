@@ -70,8 +70,18 @@ def check(
         assert (
             db.execute("""SELECT max(value_int) FROM spans JOIN metrics ON id=record_id
             WHERE name='file.publication.wait' AND key='queue.depth'""").fetchone()
-            == (4,)
+            == (8,)
         )
+        # SSH download installs through the local receiver queue too; the
+        # remote installer's independent queue is not exercised here.
+        assert (
+            db.execute("""SELECT max(value_int) FROM spans JOIN metrics ON id=record_id
+            WHERE name='file.publication.wait' AND key='queue.capacity'""").fetchone()
+            == (8,)
+        )
+        assert db.execute("""SELECT count(*) FROM spans JOIN metrics ON id=record_id
+            WHERE name='file.sync.worker.start' AND status='ok'
+            AND key='workers.capacity' AND value_int=4""").fetchone() == (4,)
         assert db.execute("""SELECT count(*) FROM spans
             WHERE name='file.stage.cleanup' AND status='ok'""").fetchone()[0] >= 2
         assert (

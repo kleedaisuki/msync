@@ -69,12 +69,13 @@ public static partial class LlvmHpirLowerer
             var resultType = graph.Types[graph.SourceFunctions[graph.Entry].ResultType];
             int scopeFutureFields = graph.FutureFields.Count(field => !sessionScalarLayouts.Contains(field.Layout));
             bool returnsScope = (resultType.Kind & TypeKind.Scope) != 0;
-            bool stableFields = graph.FutureFields.All(field => FieldCompletionOffset(field.Layout, field.Ordinal) >= 0
-                && reservedFutureFields.ContainsKey(field.Layout));
+            bool stableFields = graph.FutureFields.All(field => reservedFutureFields.ContainsKey(field.Layout)
+                && FieldCompletionOffset(field.Layout, field.Ordinal) >= 0);
             string? scopeBoundary = scopeFutureFields == 0 || !returnsScope || stableFields ? null : PrivateSessionResultBoundary(resultType);
             bool displaysFutures = scopeFutureFields != 0 && returnsScope && scopeBoundary is null;
             trace?.Metric("session.scope_future_fields", scopeFutureFields);
             trace?.Metric("session.scope_fields_at_display", displaysFutures ? scopeFutureFields : 0);
+            trace?.Metric("session.scope_fields.stable_geometry", stableFields ? 1 : 0);
             trace?.Metric("session.future_parameters", graph.FutureParameters.Count);
             trace?.Metric("session.future_results", graph.FutureResults.Count);
             trace?.Metric("session.result.pending", graph.FutureResults.Contains(graph.Entry) ? 1 : 0);
@@ -117,8 +118,15 @@ public static partial class LlvmHpirLowerer
             var snapshots = SessionSnapshots();
             trace?.Metric("session.vector_layouts", snapshots.Count);
             var sessionIds = displaysFutures && !stableFields ? SessionLayoutsWithoutPresentedScope() : layoutIds;
+            var retainedFutureFields = futureFields;
+            if (!ReferenceEquals(sessionIds, layoutIds))
+            {
+                retainedFutureFields = new(futureFields);
+                retainedFutureFields.RemoveWhere(field => !sessionIds.ContainsKey(field.Layout));
+            }
+            trace?.Metric("session.future_fields.presentation_retired", futureFields.Count - retainedFutureFields.Count);
             session.HpirLayouts = new(program.Layouts, sessionIds, TextLayoutIndex, aliasLayout, sessionPathLayout,
-                sessionScopeLayouts, textSlots, snapshots) { ScalarLayouts = scalarLayouts, FutureFields = futureFields };
+                sessionScopeLayouts, textSlots, snapshots) { ScalarLayouts = scalarLayouts, FutureFields = retainedFutureFields };
             session.HpirTypes = new(program.TypeLiterals, typeIds, witnesses);
             bool startsProcesses = program.Imports.Any(import => import.Service is HpirService.ProcessStart or HpirService.ProcessSpawn);
             trace?.Metric("session.process_owner", startsProcesses ? 1 : 0);

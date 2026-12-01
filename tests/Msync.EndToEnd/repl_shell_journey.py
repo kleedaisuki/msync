@@ -49,6 +49,31 @@ def fixtures(directory: Path) -> Path:
     return work
 
 
+def dormant_future_fields(binary: Path, directory: Path) -> dict[str, object]:
+    (directory / "inside.txt").write_text("inside-value", encoding="utf-8")
+    completed = subprocess.run(
+        [str(binary), "--no-config", "--no-telemetry", "repl"],
+        input='wc(./inside.txt)\n"created" -> ./created.txt;\nobject { ready: 1 }\ncd(./missing);\n"AFTER_WC"\ncat(./created.txt)\n/quit\n',
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert completed.returncode == 0, (completed.stdout, completed.stderr)
+    output = completed.stdout.splitlines()
+    assert output == [
+        "object { lines: 0, words: 1, characters: 12, bytes: 12 }",
+        "object { ready: 1 }",
+        "AFTER_WC",
+        "created",
+    ], (output, completed.stderr)
+    assert "missing" in completed.stderr and "Unhandled exception" not in completed.stderr, completed.stderr
+    assert (directory / "created.txt").read_text(encoding="utf-8") == "created"
+    return {"dormant_future_fields": "wc presentation, later ready Object/file write and failure recovery passed"}
+
+
 def redirected(binary: Path, directory: Path) -> dict[str, object]:
     work = fixtures(directory)
     source = """"ROOT"
@@ -262,9 +287,12 @@ def main() -> None:
         directory = Path(temporary)
         redirected_root = directory / "redirected"
         terminal_root = directory / "terminal"
+        dormant_root = directory / "dormant"
         redirected_root.mkdir()
         terminal_root.mkdir()
+        dormant_root.mkdir()
         result = {
+            **dormant_future_fields(binary, dormant_root),
             **redirected(binary, redirected_root),
             **process_display(binary, directory),
             **terminal(binary, terminal_root),
