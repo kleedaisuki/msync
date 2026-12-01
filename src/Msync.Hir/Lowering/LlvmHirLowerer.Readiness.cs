@@ -222,7 +222,7 @@ public static partial class LlvmHirLowerer
             private readonly HashSet<LlvmFunction> callbacks = [];
             private readonly Queue<State> work = new();
             private readonly Dictionary<string, long>? sourceCounts = owner.trace?.Detail is null ? null : [];
-            private int edges, propagated, sources, snapshots;
+            private int edges, propagated, sources, snapshots, callableArgumentEdges, callableDescriptorsExcluded;
             internal List<LlvmCallInstruction>? ScalarSnapshots { get; private set; }
 
             [Flags]
@@ -281,6 +281,8 @@ public static partial class LlvmHirLowerer
                 owner.trace?.Detail?.Metric("flow.propagated", propagated);
                 owner.trace?.Detail?.Metric("flow.sources", sources);
                 owner.trace?.Detail?.Metric("flow.snapshot_item_edges", snapshots);
+                owner.trace?.Detail?.Metric("flow.callable.argument_edges", callableArgumentEdges);
+                owner.trace?.Detail?.Metric("flow.callable.descriptors_excluded", callableDescriptorsExcluded);
                 if (sourceCounts is not null)
                     foreach (var (reason, count) in sourceCounts)
                         owner.trace!.Detail!.Metric("flow.source." + reason, count);
@@ -578,7 +580,12 @@ public static partial class LlvmHirLowerer
                 }
                 if (callable.SessionSlot >= 0 || callable.Targets.Count == 0)
                 {
-                    foreach (LlvmValue argument in call.Arguments) Flow(argument, callbackParameters);
+                    ++callableDescriptorsExcluded;
+                    for (int index = 1; index < call.ArgumentCount; ++index)
+                    {
+                        Flow(call.GetArgument(index), callbackParameters);
+                        ++callableArgumentEdges;
+                    }
                 }
                 foreach (LlvmFunction target in callable.Targets.Values)
                     GuestCall(call, target, 1, owner.sourceFunctions[target].CaptureCount);

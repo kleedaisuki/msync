@@ -85,6 +85,34 @@ sizes/offsets remain exact even when a user Object has the same named fields.
 The compiler never silently enlarges a native schema. The original user-layout
 interning domain and its identities are preserved across metadata forks.
 
+### Geometry proofs across prompt generations
+
+Readiness seeds retained scalar fields even when their allocating body is absent
+from the current image. A selected field therefore need not have an LLVM
+`PhysicalStructs` entry in that image. Session display admission first checks
+current reserved ordinals, then the retained logical-to-physical mapping and its
+`ScopeLayouts` field completion offset. These are the same stable physical
+offsets used by presentation; querying a dormant field must not reconstruct an
+LLVM type or infer its extent from a different generation.
+
+The release regression is `wc(./inside.txt)` followed by a file write and a fresh
+ready Object. `wc` constructs an ordinary user Object with stable reserved
+scalar tails. Looking only at current reservations crashes on an absent producer
+struct or falsely rejects the later ready Object with `E0400`. Inherited
+presentation geometry is the proof that those tails remain stable. Telemetry
+records `session.scope_fields.stable_geometry` and
+`session.field_geometry.inherited_hits` at HPIR selection.
+
+For the distinct private-display-only lane, dropping a logical layout mapping
+also retires that layout's deferred-field facts from the *next generation*.
+Current submission facts, completion/work ownership and display-frontier flags
+remain unchanged. This clone/prune occurs only when private presentation changed
+the retained layout map; `session.future_fields.presentation_retired` records its
+work. The focused real CLI regression lives in
+`tests/Msync.EndToEnd/repl_shell_journey.py`; stable pending mutable fields and
+captured aliases are additionally exercised by `session-fields-test` and
+`session-scope-retention-test` in `tests/HpirPipeline`.
+
 ## Host jobs, heap roots and source ownership
 
 A scalar completion may be the only remaining owner of Input/FileRead after a

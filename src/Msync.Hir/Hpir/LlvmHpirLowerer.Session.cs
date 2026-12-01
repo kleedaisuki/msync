@@ -11,6 +11,7 @@ public static partial class LlvmHpirLowerer
         private int aliasLayout = graph.SessionGeneration?.HpirLayouts?.AliasLayout ?? -1;
         private Dictionary<int, HpirSessionField[]>? newSessionScopeLayouts;
         private Dictionary<HpirSessionAllocation, int>? sessionAllocationImports;
+        private int inheritedFieldGeometryHits;
         internal readonly List<HpirSessionAllocation> SessionAllocations = [];
 
         private bool TrySessionAllocation(LlvmHeapAllocInst allocation, int layout, out int id)
@@ -63,19 +64,31 @@ public static partial class LlvmHpirLowerer
             graph.SessionGeneration is { } && (TextLiterals.Count != 0 || PathAnchorsNeeded)
                 ? TextLayout() : TextLayoutIndex;
 
+        private bool StableSessionField(LlvmFieldCarrier field)
+        {
+            if (reservedFutureFields.TryGetValue(field.Layout, out var ordinals))
+                return Array.BinarySearch(ordinals, field.Ordinal) >= 0;
+            var inherited = graph.SessionGeneration!.HpirLayouts;
+            if (inherited is null || !inherited.LogicalIds.TryGetValue(field.Layout, out int physical)
+                || !inherited.ScopeLayouts.TryGetValue(physical, out var fields)
+                || fields[field.Ordinal].Completion < 0) return false;
+            ++inheritedFieldGeometryHits;
+            return true;
+        }
+
         internal HpirSessionSubmission? FinishSession(HpirProgram program, CompilationTrace? trace)
         {
             if (graph.SessionGeneration is not { } session) return null;
             var resultType = graph.Types[graph.SourceFunctions[graph.Entry].ResultType];
             int scopeFutureFields = graph.FutureFields.Count(field => !sessionScalarLayouts.Contains(field.Layout));
             bool returnsScope = (resultType.Kind & TypeKind.Scope) != 0;
-            bool stableFields = graph.FutureFields.All(field => reservedFutureFields.ContainsKey(field.Layout)
-                && FieldCompletionOffset(field.Layout, field.Ordinal) >= 0);
+            bool stableFields = graph.FutureFields.All(StableSessionField);
             string? scopeBoundary = scopeFutureFields == 0 || !returnsScope || stableFields ? null : PrivateSessionResultBoundary(resultType);
             bool displaysFutures = scopeFutureFields != 0 && returnsScope && scopeBoundary is null;
             trace?.Metric("session.scope_future_fields", scopeFutureFields);
             trace?.Metric("session.scope_fields_at_display", displaysFutures ? scopeFutureFields : 0);
             trace?.Metric("session.scope_fields.stable_geometry", stableFields ? 1 : 0);
+            trace?.Metric("session.field_geometry.inherited_hits", inheritedFieldGeometryHits);
             trace?.Metric("session.future_parameters", graph.FutureParameters.Count);
             trace?.Metric("session.future_results", graph.FutureResults.Count);
             trace?.Metric("session.result.pending", graph.FutureResults.Contains(graph.Entry) ? 1 : 0);

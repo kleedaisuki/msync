@@ -51,9 +51,24 @@ def fixtures(directory: Path) -> Path:
 
 def dormant_future_fields(binary: Path, directory: Path) -> dict[str, object]:
     (directory / "inside.txt").write_text("inside-value", encoding="utf-8")
-    completed = subprocess.run(
+    source: str = """let state = object { n: 1 }; let alias = state;
+wc(./inside.txt)
+wc(./inside.txt)
+"created" -> ./created.txt;
+object { ready: 1 }
+state::n = 7;
+alias
+cd(./missing);
+"AFTER_WC"
+cat(./created.txt)
+let live_map = fn(value) { value + 1 }; let mapped = $std::ranges::transform([2], fn(value: Number) { live_map(value) });
+live_map = fn(value) { value + 10 };
+$std::ranges::first(mapped)
+/quit
+"""
+    completed: subprocess.CompletedProcess[str] = subprocess.run(
         [str(binary), "--no-config", "--no-telemetry", "repl"],
-        input='wc(./inside.txt)\n"created" -> ./created.txt;\nobject { ready: 1 }\ncd(./missing);\n"AFTER_WC"\ncat(./created.txt)\n/quit\n',
+        input=source,
         cwd=directory,
         capture_output=True,
         text=True,
@@ -62,16 +77,19 @@ def dormant_future_fields(binary: Path, directory: Path) -> dict[str, object]:
         check=False,
     )
     assert completed.returncode == 0, (completed.stdout, completed.stderr)
-    output = completed.stdout.splitlines()
+    output: list[str] = completed.stdout.splitlines()
     assert output == [
         "object { lines: 0, words: 1, characters: 12, bytes: 12 }",
+        "object { lines: 0, words: 1, characters: 12, bytes: 12 }",
         "object { ready: 1 }",
+        "object { n: 7 }",
         "AFTER_WC",
         "created",
+        "12",
     ], (output, completed.stderr)
     assert "missing" in completed.stderr and "Unhandled exception" not in completed.stderr, completed.stderr
     assert (directory / "created.txt").read_text(encoding="utf-8") == "created"
-    return {"dormant_future_fields": "wc presentation, later ready Object/file write and failure recovery passed"}
+    return {"dormant_future_fields": "repeated wc, ready Object, alias mutation, file write, failure recovery and deferred callback passed"}
 
 
 def redirected(binary: Path, directory: Path) -> dict[str, object]:
