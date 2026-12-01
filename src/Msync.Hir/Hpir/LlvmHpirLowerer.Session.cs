@@ -143,8 +143,10 @@ public static partial class LlvmHpirLowerer
             session.HpirTypes = new(program.TypeLiterals, typeIds, witnesses);
             bool startsProcesses = program.Imports.Any(import => import.Service is HpirService.ProcessStart or HpirService.ProcessSpawn);
             trace?.Metric("session.process_owner", startsProcesses ? 1 : 0);
-            bool storesFileReads = textSlots.Count != 0 && program.Imports.Any(import => import.Service == HpirService.ReadFileText);
-            bool storesLineReads = (textSlots.Count != 0 || futureFields.Count != 0) && program.Imports.Any(import => import.Service is HpirService.ReadLineText or HpirService.ReadStdinText);
+            bool mayRetainText = textSlots.Count != 0 || futureFields.Count != 0;
+            bool storesFileReads = mayRetainText && program.Imports.Any(import => import.Service == HpirService.ReadFileText);
+            bool storesLineReads = mayRetainText && program.Imports.Any(import => import.Service is HpirService.ReadLineText or HpirService.ReadStdinText);
+            trace?.Metric("session.text.may_retain", mayRetainText ? 1 : 0);
             trace?.Metric("session.input_owner", storesLineReads ? 1 : 0);
             trace?.Metric("session.file_read_owner", storesFileReads ? 1 : 0);
             trace?.Metric("session.path_origins.relocations", sessionPathRelocations?.Count ?? 0);

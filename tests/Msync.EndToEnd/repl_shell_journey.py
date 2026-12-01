@@ -51,6 +51,8 @@ def fixtures(directory: Path) -> Path:
 
 def dormant_future_fields(binary: Path, directory: Path) -> dict[str, object]:
     (directory / "inside.txt").write_text("inside-value", encoding="utf-8")
+    (directory / "number.txt").write_text("41", encoding="utf-8")
+    (directory / "invalid.txt").write_text("not-a-number", encoding="utf-8")
     source: str = """let state = object { n: 1 }; let alias = state;
 wc(./inside.txt)
 wc(./inside.txt)
@@ -64,6 +66,14 @@ cat(./created.txt)
 let live_map = fn(value) { value + 1 }; let mapped = $std::ranges::transform([2], fn(value: Number) { live_map(value) });
 live_map = fn(value) { value + 10 };
 $std::ranges::first(mapped)
+let file_state = object { n: 1 }; let file_alias = file_state;
+file_state::n = cat(./number.txt) as Number;
+file_alias::n
+file_state::n = cat(./invalid.txt) as Number;
+file_alias::n
+file_state::n = 9;
+file_alias::n
+"AFTER_BAD_FILE"
 /quit
 """
     completed: subprocess.CompletedProcess[str] = subprocess.run(
@@ -86,8 +96,14 @@ $std::ranges::first(mapped)
         "AFTER_WC",
         "created",
         "12",
+        "41",
+        "9",
+        "AFTER_BAD_FILE",
     ], (output, completed.stderr)
     assert "missing" in completed.stderr and "Unhandled exception" not in completed.stderr, completed.stderr
+    origin: int = source.splitlines().index("file_state::n = cat(./invalid.txt) as Number;") + 1
+    assert f"<repl:{origin}>:1:" in completed.stderr and "not-a-number" in completed.stderr, completed.stderr
+    assert completed.stderr.count("error[E0300]") == 2, completed.stderr
     assert (directory / "created.txt").read_text(encoding="utf-8") == "created"
     return {"dormant_future_fields": "repeated wc, ready Object, alias mutation, file write, failure recovery and deferred callback passed"}
 

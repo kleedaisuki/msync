@@ -103,6 +103,26 @@ presentation geometry is the proof that those tails remain stable. Telemetry
 records `session.scope_fields.stable_geometry` and
 `session.field_geometry.inherited_hits` at HPIR selection.
 
+The readiness graph retains its conservative opaque-storage exposure for old
+captured aliases. A dynamic callable's ABI is `[descriptor, ..valueArguments]`:
+only indices one onward feed `callbackParameters`, matching `GuestCall` and the
+callback's actual formal parameters. Pooling the descriptor as an argument made
+historical `wc` fields taint an unrelated Number callback through an opaque
+Function load and incorrectly reject `ranges.transform`. Captured field reads
+and actual pending value arguments keep their existing edges; an open call's
+result keeps its existing deferred source. The owning readiness trace records
+`flow.callable.argument_edges` and `flow.callable.descriptors_excluded`.
+
+A scalar completion can retain FileRead just as it retains Input, even without
+any named Text slot. Both owner admissions therefore use the same
+`mayRetainText = textSlots.Count != 0 || futureFields.Count != 0` predicate.
+Restricting FileRead admission to named Text slots leaves a later retained
+Number/Bool conversion without its work owner. The session's existing typed
+dependency walk already retains that file work through Object fields and
+aliases; no runtime null fallback is needed. Selection reports
+`session.text.may_retain` and the specific `session.file_read_owner` /
+`session.input_owner` decisions.
+
 For the distinct private-display-only lane, dropping a logical layout mapping
 also retires that layout's deferred-field facts from the *next generation*.
 Current submission facts, completion/work ownership and display-frontier flags
