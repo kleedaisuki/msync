@@ -6,6 +6,7 @@ public sealed record EditorParseResult(Document Document, SyntaxException? Error
 {
     public IReadOnlyList<SourceSpan> RegexSpans { get; init; } = [];
     internal IReadOnlyList<Token> Tokens { get; init; } = [];
+    internal IReadOnlyList<EditorLexeme>? Lexemes { get; init; }
 }
 
 public sealed class Parser
@@ -61,15 +62,16 @@ public sealed class Parser
         ParseForEditor(source, sourceName, default);
 
     internal static EditorParseResult ParseForEditor(string source, string sourceName, CancellationToken cancellationToken,
-        CompilationTrace? trace = null)
+        CompilationTrace? trace = null, bool captureLexemes = false)
     {
-        var lexed = trace is null ? LexEditor(source, sourceName, cancellationToken)
-            : trace.MeasureDetailed("compiler.lex", (source, sourceName, cancellationToken),
-                static state => LexEditor(state.source, state.sourceName, state.cancellationToken),
+        var lexed = trace is null ? LexEditor(source, sourceName, cancellationToken, captureLexemes)
+            : trace.MeasureDetailed("compiler.lex", (source, sourceName, cancellationToken, captureLexemes),
+                static state => LexEditor(state.source, state.sourceName, state.cancellationToken, state.captureLexemes),
                 attributes: new Dictionary<string, string> { ["source.file"] = sourceName },
                 metrics: static result => new Dictionary<string, ulong>
-                { ["tokens"] = (ulong)result.Tokens.Count, ["diagnostics"] = result.Error is null ? 0UL : 1UL });
-        var (tokens, error) = lexed;
+                { ["tokens"] = (ulong)result.Tokens.Count, ["diagnostics"] = result.Error is null ? 0UL : 1UL,
+                    ["editor.lexemes"] = (ulong)(result.Lexemes?.Count ?? 0) });
+        var (tokens, error, lexemes) = lexed;
         var regexSpans = tokens.Where(token => token.Kind == TokenKind.Regex).Select(token => token.Span).ToList();
         if (error is { IsIncomplete: true } && source[error.Span.Start] == '<') regexSpans.Add(error.Span);
         Parser parser = new(source, sourceName, tokens, editorMode: true, error, cancellationToken, trace);
@@ -81,14 +83,16 @@ public sealed class Parser
         }
         SyntaxException? first = parser.firstError ?? error;
         return new(new(statements, new(0, source.Length)) { EditorError = first }, first, parser.incompleteRoot)
-        { RegexSpans = regexSpans, Tokens = tokens };
+        { RegexSpans = regexSpans, Tokens = tokens, Lexemes = lexemes };
     }
 
-    private static (IReadOnlyList<Token> Tokens, SyntaxException? Error) LexEditor(string source, string sourceName,
-        CancellationToken cancellationToken)
+    private static (IReadOnlyList<Token> Tokens, SyntaxException? Error, IReadOnlyList<EditorLexeme>? Lexemes)
+        LexEditor(string source, string sourceName, CancellationToken cancellationToken, bool captureLexemes)
     {
-        var tokens = new Lexer(source, sourceName, cancellationToken).LexForEditor(out SyntaxException? error);
-        return (tokens, error);
+        List<EditorLexeme>? lexemes = captureLexemes ? [] : null;
+        var tokens = new Lexer(source, sourceName, cancellationToken, lexemes is null ? null : lexemes.Add)
+            .LexForEditor(out SyntaxException? error);
+        return (tokens, error, lexemes?.AsReadOnly());
     }
 
     public static IReadOnlyList<SourceSpan> NumberSpans(string source) => new Lexer(source, "<editor>")

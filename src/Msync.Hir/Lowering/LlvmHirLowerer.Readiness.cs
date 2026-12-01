@@ -13,6 +13,7 @@ public static partial class LlvmHirLowerer
         private readonly HashSet<LlvmFunction> futureResults = [];
         private readonly HashSet<LlvmFieldCarrier> futureFields = [];
         private readonly Dictionary<LlvmArgument, LlvmFieldCarrier[]> futureCaptures = [];
+        private readonly Dictionary<LlvmArgument, LlvmFieldCarrier[]> textCaptureFields = [];
         private readonly Dictionary<(NativeUnary Operation, LlvmFunctionType Signature), LlvmFunction> unaryBindings = [];
         private List<(LlvmInstruction Value, string Reason)>? readinessSources;
         internal readonly List<LlvmCallInstruction> controlDemands = [];
@@ -35,7 +36,8 @@ public static partial class LlvmHirLowerer
         private void SelectScalarCarriers()
         {
             ReadinessFlow? flow = null;
-            if (readinessSources is not null)
+            if (readinessSources is not null || session?.HpirLayouts is { } retained
+                && (retained.FutureFields.Count != 0 || retained.ScalarLayouts.Count != 0 || retained.TextSlots.Count != 0))
             {
                 SelectObservedTextConversions();
                 flow = new ReadinessFlow(this);
@@ -207,6 +209,9 @@ public static partial class LlvmHirLowerer
             private readonly Dictionary<Storage, State> storage = [];
             private readonly Dictionary<LlvmArgument, List<LlvmValue>> captureSources = owner.CaptureSourceAddresses();
             private readonly Dictionary<LlvmArgument, Storage[]?> captureLanes = [];
+            private readonly Dictionary<LlvmGlobalVariable, int>? sessionGlobalLayouts = owner.session is null ? null
+                : owner.sessionCells.Values.Where(cell => !cell.Binding.Aliased)
+                    .ToDictionary(cell => cell.Binding.Global, cell => cell.Binding.Layout);
             private readonly Dictionary<LlvmFunction, State>? controlWaits =
                 owner.readinessSources is { } sources && sources.Any(source => source.Reason == "range_callback")
                     && sources.Any(source => source.Reason != "range_callback") ? [] : null;
@@ -237,6 +242,7 @@ public static partial class LlvmHirLowerer
 
             internal void Run()
             {
+                SeedSessionStorage();
                 if (owner.readinessSources is { } submissions)
                     foreach (var (value, reason) in submissions)
                     {
@@ -278,6 +284,21 @@ public static partial class LlvmHirLowerer
                 if (sourceCounts is not null)
                     foreach (var (reason, count) in sourceCounts)
                         owner.trace!.Detail!.Metric("flow.source." + reason, count);
+            }
+
+            // Retained storage is an input to this generation, not a new effect call.
+            private void SeedSessionStorage()
+            {
+                if (owner.session?.HpirLayouts is not { } retained) return;
+                foreach (var field in retained.FutureFields)
+                    Seed(Cell(new(null, field.Layout, field.Ordinal)), "session_field_storage", Deferred.Value);
+                foreach (int layout in retained.ScalarLayouts)
+                    if (!retained.FutureFields.Contains(new(layout, 0)))
+                        Seed(Cell(new(null, layout, 0)), "session_scalar_storage", Deferred.Value);
+                if (retained.TextSlots.Count == 0) return;
+                foreach (var cell in owner.sessionCells.Values)
+                    if (!cell.Binding.Aliased && retained.TextSlots.Contains(cell.Binding.Slot))
+                        Seed(Cell(new(null, cell.Binding.Layout, 0)), "session_text_storage", Deferred.Value);
             }
 
             internal bool IsDeferred(LlvmValue value) => values.TryGetValue(value, out var state)
@@ -609,6 +630,11 @@ public static partial class LlvmHirLowerer
             private IEnumerable<Storage>? DirectLanes(LlvmValue address)
             {
                 if (address is LlvmAllocaInstruction) return [new(address)];
+                LlvmValue root = address;
+                while (root is LlvmGetElementPtrInstruction { HasAllZeroIndices: true } zero)
+                    root = zero.PointerOperand;
+                if (root is LlvmGlobalVariable global && sessionGlobalLayouts?.TryGetValue(global, out int layout) == true)
+                    return [new(null, layout, 0)];
                 if (address is LlvmGetElementPtrInstruction { TargetStorageType: { } structure, IndexCount: 2 } gep
                     && gep.GetIndex(1) is LlvmConstantInt ordinal)
                     return [new(null, owner.structLayouts[structure], (int)ordinal.Value.GetLimitedValue())];
@@ -672,9 +698,19 @@ public static partial class LlvmHirLowerer
                     if (lanes is null) continue;
                     var fields = lanes.Select(lane => new LlvmFieldCarrier(lane.Layout, lane.Field)).ToArray();
                     if (fields.All(owner.futureFields.Contains)) owner.futureCaptures.Add(argument, fields);
+                    if (lanes.All(TextLane)) owner.textCaptureFields.Add(argument, fields);
                 }
                 owner.trace?.Detail?.Metric("flow.future_fields", owner.futureFields.Count);
                 owner.trace?.Detail?.Metric("flow.future_captures", owner.futureCaptures.Count);
+                owner.trace?.Detail?.Metric("flow.text_capture_fields", owner.textCaptureFields.Values.Sum(fields => fields.Length));
+                owner.trace?.Detail?.Metric("flow.text_capture_arguments", owner.textCaptureFields.Count);
+            }
+
+            private bool TextLane(Storage lane)
+            {
+                if (lane.Layout < 0) return false;
+                int type = owner.metadata.Layouts[lane.Layout].Fields[lane.Field].Type;
+                return owner.metadata.Types[type].Kind is TypeKind.String or (TypeKind.String | TypeKind.Null);
             }
 
             private State Cell(Storage lane)

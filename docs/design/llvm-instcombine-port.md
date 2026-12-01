@@ -396,3 +396,42 @@ a claim that every source route became faster. See
 [`llvm-performance-regression-review.md`](llvm-performance-regression-review.md#final-integrated-result)
 for payload identities, exact route results, work counts and portable receipts.
 The separately documented vector-query scope remains unchanged.
+
+## Driver traversal allocation ownership (2026-12-01)
+
+Recording-disabled replay profiles in
+`artifacts/benchmarks/mature-jit/compiler-replay/{set,bplus}-candidate.out`
+attribute 19,592,735 / 96,084,564 inclusive instructions to `Work.RunCore` and
+3,658,777 / 17,373,326 to `PrepareWorklistCore`. Destination selection alone
+accounts for 1,290,672 / 6,250,789 instructions; B+ invokes it 14,652 times.
+These are causal costs within replay, not predicted end-to-end speedups.
+
+Driver-only traversal now uses the existing intrusive use chain for sink
+destination selection and worklist-user enqueueing. Neither traversal mutates
+the graph: queue insertion changes only worklist state. Encounter order,
+duplicate operand uses and queued-instruction uniqueness therefore remain
+unchanged. Operand preparation and post-sink enqueueing use indexed access to
+the existing operand array, without allocating enumerable state machines.
+
+Erasure still snapshots every operand before removing the instruction, then
+delivers use-count decrement notifications in original operand order. This
+snapshot is required because erasure unlinks operands. A fixed-size array
+replaces the iterator/Select/ToArray pipeline; zero operands use the shared
+empty array. The implementation does not move notifications ahead of erasure,
+cache mutable graph facts, alter deferred-worklist ordering, or skip visitors.
+
+Detailed counters expose actual use-chain walks and visits, prepared operands,
+post-sink operands requeued, and erased operands snapshotted. They belong to
+the existing function/pass/worklist/prepare spans; disabled recording adds no
+metric map or trace object. `InstCombineControllerProperties` covers repeated
+operand uses and exact user queue order, existing transitive DCE propagation,
+actual single-user sinking through a branch, and the new traversal counters.
+The focused combined managed check passes all 12 controller expectations,
+including the actual erased-operand snapshot count and producer/use ABI
+retention. End-to-end timing is owned by the matched combined benchmark;
+the profile attribution above is not a standalone timing claim.
+
+The [five-path compiler refinement](../benchmarks/compiler-instcombine-work-20261201.md)
+also covers indexed GEP/call operands, demand-created alias-analysis query state
+and bounded poison-proof scratch, with exact native stage and full-source
+measurements. None introduces an IR-mutation proof cache or alters pass order.

@@ -7,8 +7,9 @@ the build host/sysroot. If the binary needs a newer system library, rebuild
 the package against the deployment system.
 
 Keep the extracted package in a stable directory, for example
-`~/.local/opt/msync-0.9.0-linux-aarch64`. Keep `libe_sqlite3.so` beside
-`bin/msync` so telemetry can be enabled later. To add the command to PATH:
+`~/.local/opt/msync-0.9.0-linux-aarch64`. Keep `libe_sqlite3.so`, the pinned
+`libLLVM.so.22.1`, and `llvm-runtime.json` beside `bin/msync`. No installed
+LLVM toolchain is needed. To add the command to PATH:
 
 ```sh
 mkdir -p ~/.local/bin
@@ -21,10 +22,9 @@ package, keeping your scripts, configuration and data.
 
 Use `msync plan FILE` or `msync run FILE --dry-run` to inspect transfers
 before execution. Remote SSH uses the system OpenSSH client; local
-copying does not need an SSH service. The CLI can use its numeric JIT
-where the Linux kernel and libgcc cache helper support code publication;
-the interpreter remains available with `MSYNC_JIT=off` or when native
-publication is unavailable.
+copying does not need an SSH service. LLVM ORC owns guest-code publication and
+the architecture's instruction-cache synchronization. `MSYNC_JIT=llvm` selects
+the LLVM backend explicitly; `MSYNC_JIT=off` selects physical interpretation.
 
 Check the archive against its accompanying SHA-256 checksum before
 extracting. A checksum detects corruption but does not authenticate the

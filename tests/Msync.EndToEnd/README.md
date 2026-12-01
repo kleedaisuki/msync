@@ -19,6 +19,7 @@ the shipped standard-library fixture with the staged executable.
 | `affine_scan_journey.py` | Independent and dependent scans, shared namespaces, opaque observations, repeated lazy effects, indirect indexing and floating-point reduction order. |
 | `hir_semantic_journey.py` | Higher-order/recursive/captured source semantics, aliases and typed snapshots, source-free artifacts, negative typing and analysis without effects. |
 | `hir_editor_journey.py` | Actual LSP edits, source-owned definitions, standard namespace projection, latest-generation results, recovery, UTF-16 positions, fixed native field types and snapshot element types. |
+| `lsp_lexical_projection.py` | Actual LSP lexical shielding, CRLF/CR/astral ranges, negotiated typed completions, diagnostics and recovery, prior definitions after append, and revision/foreign-declaration telemetry; optionally compares exact wire values against a reference image. |
 | `stdlib_iterators_journey.py` | Type-witness construction, explicit cursors, lazy sorted algorithms, stable alias identity and typed tree pages through source, detached HIR and native artifacts. |
 | `static_optimization_journey.py` | Distinct static field writes, retained aliases and selecting the callee before evaluating an argument that replaces it; structured native-IR inspection and exact file outputs. |
 | `managed_word_transport_journey.py` | Exact Word32 results through linked namespaces and numeric joins, signed zero, selected diagnostic spans, deferred Process data and actual native-call telemetry with guest tiers off. |
@@ -80,3 +81,13 @@ its result, payload identity and selection are retained under
 `artifacts/validation/native-source-journeys-bplus-fixed/`. The corresponding
 BTree frontend-pressure failure remains separate, not counted as a pass from
 the BPlusTree result or the smaller four-family matrix.
+
+## Local finite Path cohorts
+
+`local_cohort_journey.py --binary /absolute/path/to/msync --queued --work .temp/cohort-check`
+runs the unchanged stock manifest-to-Path source through real CLI failures and
+recovery. It checks publication/source-denial prefixes, exact bytes/native
+nanosecond timestamps/modes, receiver-owned state, stage cleanup, E0300 source
+excerpts, concrete causes, worker joins and exporter outcomes. An intermediate
+directory-link replacement must be visible to the next selected source; this is
+not an eager snapshot of future inputs. The work directory must be new.

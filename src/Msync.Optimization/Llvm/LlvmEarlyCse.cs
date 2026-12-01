@@ -66,7 +66,7 @@ public static partial class LlvmEarlyCse
         private void ProcessNode(LlvmBasicBlock block)
         {
             Count("block.visited");
-            var predecessor = SinglePredecessor(block);
+            var predecessor = LlvmBasicBlockUtils.GetSinglePredecessor(block, Metrics);
             if (predecessor is null) AdvanceGeneration("memory.kill.multiple_predecessors");
             if (predecessor?.GetTerminatorOrNull() is LlvmCondBrInstruction branch &&
                 branch.Condition is LlvmInstruction condition && CanHandleSimple(condition))
@@ -171,12 +171,6 @@ public static partial class LlvmEarlyCse
                 !LlvmValueTracking.ProgramUndefinedIfPoison(target, Metrics)) target.AndIRFlags(from);
             IntersectCallAttributes(from, to);
         }
-        private static LlvmBasicBlock? SinglePredecessor(LlvmBasicBlock block)
-        {
-            using var predecessors = LlvmDominatorTree.Predecessors(block).GetEnumerator();
-            if (!predecessors.MoveNext()) return null;
-            var result = predecessors.Current;
-            return predecessors.MoveNext() ? null : result;
-        }
+
     }
 }

@@ -46,6 +46,7 @@ public static partial class LlvmHpirLowerer
             {
                 if (SelectedCarrier(call) is { } snapshot) return snapshot;
                 var sequence = call.GetArgument(0);
+                if (TextPipeline(sequence) is { } textPipeline) return new(textPipeline.Item, false);
                 if (IsNumericPlan(sequence)) return new(value.Context.GetPrimitiveType(LlvmTypeId.DoubleTyID)!, false);
                 if (SortShape(sequence) is { } sorted) return new(sorted.Element, false);
                 if (FilterShape(sequence) is { } filtered && IsWordFilter(filtered)) return new(filtered.Item, filtered.Empty);

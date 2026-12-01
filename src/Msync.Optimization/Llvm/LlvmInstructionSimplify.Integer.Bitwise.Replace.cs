@@ -168,13 +168,24 @@ public static partial class LlvmInstructionSimplify
     private static LlvmValue? FoldBitwiseReplacedOperands(LlvmInstruction instruction,
         IReadOnlyList<LlvmValue> operands, BinaryQuery q, bool allowNonDeterministic = true,
         bool rejectPoisonCreation = false, ICollection<LlvmInstruction>? dropFlags = null)
+        => FoldBitwiseReplacedOperands<IReadOnlyList<LlvmValue>>(instruction, operands, q,
+            allowNonDeterministic, rejectPoisonCreation, dropFlags);
+
+    private static LlvmValue? FoldBitwiseReplacedOperands<TValues>(LlvmInstruction instruction,
+        TValues operands, BinaryQuery q, bool allowNonDeterministic = true,
+        bool rejectPoisonCreation = false, ICollection<LlvmInstruction>? dropFlags = null)
+        where TValues : IReadOnlyList<LlvmValue>
     {
-        var constants = new LlvmConstant[operands.Count];
-        for (int index = 0; index < constants.Length; ++index)
+        for (int index = 0; index < operands.Count; ++index)
         {
-            if (operands[index] is not LlvmConstant constant) return null;
-            constants[index] = constant;
+            Count(q.Metrics, "simplify.constant_operands.checked");
+            if (operands[index] is LlvmConstant) continue;
+            Count(q.Metrics, "simplify.constant_operands.scratch.deferred");
+            return null;
         }
+        Count(q.Metrics, operands.Count == 0 ? "simplify.constant_operands.empty" : "simplify.constant_operands.scratch.created");
+        LlvmConstant[] constants = operands.Count == 0 ? [] : new LlvmConstant[operands.Count];
+        for (int index = 0; index < constants.Length; ++index) constants[index] = (LlvmConstant)operands[index];
         if (rejectPoisonCreation)
         {
             if (LlvmValueTracking.CanCreatePoison(instruction, considerFlagsAndMetadata: dropFlags is null)) return null;

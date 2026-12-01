@@ -72,6 +72,7 @@ public static partial class LlvmHpirLowerer
         {
             var exact = new SortedSet<int>();
             var borrowed = new SortedSet<int>();
+            if (textPredicateRoots?.TryGetValue(pc, out int predicateRoot) == true) exact.Add(predicateRoot);
             if (filterDemands is { } predicates && predicates.TryGetValue(pc, out int completion)) exact.Add(completion);
             // A materialization result is already owned by the physical loop
             // even though its logical call has not returned to LLVM users.
@@ -79,6 +80,15 @@ public static partial class LlvmHpirLowerer
             {
                 exact.Add(snapshot.Vector);
                 if (snapshot.Item >= 0) exact.Add(snapshot.Item);
+            }
+            if (textPipelineRoots?.TryGetValue(pc, out var pipeline) == true)
+            {
+                if (pipeline.Snapshot >= 0) exact.Add(pipeline.Snapshot);
+                // TextRangeNext writes an allocation base only on its yielded-line edge.
+                if (pipeline.Line >= 0) exact.Add(pipeline.Line);
+                if (pipeline.Item >= 0)
+                    foreach (var leaf in pipeline.Leaves)
+                        if (geometry.IsGuestPointer(leaf.Type)) borrowed.Add(pipeline.Item + leaf.Offset);
             }
             foreach (var original in live)
             {

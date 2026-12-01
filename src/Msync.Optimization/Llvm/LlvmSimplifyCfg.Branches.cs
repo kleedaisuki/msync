@@ -57,7 +57,8 @@ public static partial class LlvmSimplifyCfg
             {
                 if (LlvmBasicBlockUtils.GetSinglePredecessor(branch.GetSuccessor(1)) is not null)
                 {
-                    if (Tuning.HoistCommon && HoistCommonCodeFromSuccessors(branch, !Options.HoistCommonInsts))
+                    if (Tuning.HoistCommon && HoistCommonCodeFromSuccessors(branch, !Options.HoistCommonInsts,
+                        provedSinglePredecessors: true))
                         return RequestResimplify();
                     if (Options.HoistLoadsStoresWithCondFaulting && IsProfitableToSpeculate(branch, null) &&
                         TryHoistConditionalMemory(branch)) return RequestResimplify();

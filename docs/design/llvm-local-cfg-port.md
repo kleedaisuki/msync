@@ -160,3 +160,62 @@ pin; the root manifest refresh should include it. In particular ARM_APCS is 66,
 ARM_AAPCS is 67, and ARM_AAPCS_VFP is 68. TLI's compatibility query is independent
 of its existing `disableAllFunctions` setting and does not infer a C library
 contract from a source function name.
+
+## Allocation-free predecessor edges (2026-12-01)
+
+The current `6ba` recording-disabled optimizer replays in
+`.temp/compiler-o2-6ba/{set-dedup,bplus-inventory}-base.out` attribute the following
+self instruction work (not end-to-end speedups):
+
+| Work | Set, 125,100,807 total Ir | B+, 664,634,309 total Ir |
+| --- | ---: | ---: |
+| Predecessors iterator MoveNext | 841,815 | 7,287,586 |
+| Uses iterator MoveNext | 866,990 | 6,195,381 |
+| ManagedThreadId access, all iterator owners | 1,788,352 | 11,668,704 |
+
+Earlier caller attribution identifies single/unique predecessor queries,
+SimplifyCFG common sinking/hoisting, dominator inverse children and EarlyCSE as
+high-frequency consumers. The change removes the representation overhead,
+without caching adjacency, dominators or other graph-dependent proofs.
+
+`LlvmValue.UseEdges` is an internal readonly value range. Its mutable enumerator
+owns the original value, current intrusive use and traversal state. Public
+`Uses` and `Users` retain their existing `IEnumerable` signatures and reusable
+iterator behavior. `Users` enumerates the concrete use range rather than
+creating another nested iterator; the already-single-layer `Uses` retains its
+original minimal yield loop. A focused 10,000-iteration two-edge actual-DLL probe
+found that wrapping `Uses` around a value enumerator enlarged its heap iterator
+by 16 bytes per enumeration, so that variant was removed. `Users` allocation
+falls from 96 to 64 bytes per enumeration in the same control. The internal predecessor range
+uses this same use enumerator, not a second linked-list traversal algorithm.
+Public `LlvmDominatorTree.Predecessors` also keeps its original signature.
+
+The mutation contract is intentionally the existing yield-iterator contract:
+
+| Point | Required behavior |
+| --- | --- |
+| Before first MoveNext | Read the live head only when iteration actually starts |
+| After yielding | Read the yielded use's current `Next` on resume, never pre-cache it |
+| Current use removed | Its cleared `Next` ends iteration, even if other predecessors remain |
+| Current use rebound to a nonempty other list | Resume follows its newly linked `Next`, preserving the existing live-iterator behavior |
+| Next use removed | Resume follows the updated link, skipping that removed use |
+| New head prepended after yield | Do not restart or revisit the new head |
+| Terminator moved after yield | Predecessor `Current` retains its previously yielded parent |
+| Exhaustion/disposal | Remain finished after subsequent graph edits |
+| Parallel branches/switch cases | Preserve every edge, including duplicate predecessor blocks |
+
+The concrete path is used by the single/unique predecessor helpers,
+SimplifyCFG's hot driver/common-sink/common-destination/hoist paths, EarlyCSE's
+single-predecessor query and dominator inverse traversal. Single means exactly
+one incoming edge; unique means all incoming edges originate from one block.
+No deduplication or traversal-order substitution is introduced. Existing public
+helper signatures remain unchanged, with internal owner-metric overloads.
+
+Owners pass their existing sink-neutral metric map explicitly. Counters expose
+actual started traversals, yielded edges, empty/exhausted traversals and early
+short-circuit disposal. They remain attached to the owning function/pass work;
+there is no global observer, CFG cache or dictionary work when recording is off.
+`LlvmPredecessorRangeChecks` covers both compatibility and concrete traversal
+under these edits, public use/user ordering, parallel switch edges, helper
+semantics and actual work counters. It also checks zero current-thread
+allocation for 10,000 warmed concrete traversals plus both predecessor helpers.

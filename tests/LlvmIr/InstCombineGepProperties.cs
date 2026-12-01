@@ -10,6 +10,7 @@ internal static class InstCombineGepProperties
         ExactIndexScale();
         VectorIndexAndSplatQueries();
         PreservedAlignment();
+        IndexPredicateMutation();
         return checks;
 
         void Require(bool condition, string message)
@@ -84,6 +85,37 @@ internal static class InstCombineGepProperties
                 "A constant sequential index uses its actual byte displacement in the preserved-alignment query.");
             Require(LlvmGepOperator.Get(zero).GetMaxPreservedAlignment(f.Module.DataLayout).Value == LlvmValue.MaximumAlignment,
                 "A zero displacement retains the source maximum alignment instead of inventing a base-pointer alignment fact.");
+        }
+
+        void IndexPredicateMutation()
+        {
+            Fixture f = new();
+            var gep = f.Add(new LlvmGetElementPtrInstruction(LlvmType.GetInt8Ty(f.Context),
+                f.Function.Arguments[0], [f.C(0)]));
+            var empty = f.Add(new LlvmGetElementPtrInstruction(LlvmType.GetInt8Ty(f.Context),
+                f.Function.Arguments[0], []));
+            var vector = LlvmFixedVectorType.Get(f.Integer, 2);
+            var poison = f.Add(new LlvmGetElementPtrInstruction(LlvmType.GetInt8Ty(f.Context),
+                f.Function.Arguments[0], [LlvmPoisonValue.Get(vector)]));
+            f.Seal(f.Function.Arguments[0]);
+            var indices = gep.Indices;
+            Require(gep.HasAllZeroIndices && gep.HasAllConstantIndices &&
+                ReferenceEquals(LlvmInstructionSimplify.SimplifyInstruction(gep), f.Function.Arguments[0]),
+                "A scalar zero index retains identity simplification without a copied operand list.");
+            gep.SetOperand(1, f.Function.Arguments[1]);
+            Require(!gep.HasAllZeroIndices && !gep.HasAllConstantIndices &&
+                ReferenceEquals(indices.Single(), f.Function.Arguments[1]) &&
+                LlvmInstructionSimplify.SimplifyInstruction(gep) is null,
+                "Index views and predicates must observe the current operand after an in-place rewrite.");
+            gep.SetOperand(1, f.C(3));
+            Require(!gep.HasAllZeroIndices && gep.HasAllConstantIndices,
+                "Constant-index admission distinguishes zero from nonzero values after mutation.");
+            Require(empty.HasAllZeroIndices && empty.HasAllConstantIndices &&
+                ReferenceEquals(LlvmInstructionSimplify.SimplifyInstruction(empty), f.Function.Arguments[0]),
+                "The empty index list retains both vacuous predicates and pointer identity.");
+            Require(LlvmInstructionSimplify.SimplifyInstruction(poison) is LlvmPoisonValue value && value.Type == poison.Type &&
+                value.Type is LlvmFixedVectorType,
+                "A poison vector index must preserve the vector pointer result type.");
         }
     }
 

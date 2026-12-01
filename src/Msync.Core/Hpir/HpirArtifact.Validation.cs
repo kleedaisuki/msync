@@ -52,7 +52,7 @@ public static partial class HpirArtifact
             or HpirService.RangeBufferGrow or HpirService.RangePackWords or HpirService.RangeBound
             => HpirTransformImports.Valid(program, import),
         HpirService.LiveTransfer or HpirService.LiveTransferFutureText or HpirService.LiveTransferBoolText
-            or HpirService.LiveTransferNumberText or HpirService.LiveTransferSelection =>
+            or HpirService.LiveTransferNumberText or HpirService.LiveTransferSelection or HpirService.LivePathSnapshotTransfer =>
             HpirLiveTransferImports.Valid(program, import),
         HpirService.TypeName => import.Binding >= 0 && import.Binding <= program.TextLiterals.Count - program.TypeLiterals.Count
             && program.TextLayout >= 0 && import.Result == HpirWidth.U64 && import.Arguments is [HpirWidth.U64],
@@ -92,7 +92,7 @@ public static partial class HpirArtifact
         HpirService.TextFormat => HpirFormatImports.Valid(program, import),
         HpirService.WriteFileText => HpirFileTextWriteImports.Valid(program, import),
         HpirService.FileBytesOpen or HpirService.FileBytesChunk => HpirFileByteImports.Valid(import),
-        HpirService.ReadLineText or HpirService.ReadStdinText or HpirService.ReadFileText or HpirService.DemandText or HpirService.TextIsNull or HpirService.TextParseNumber
+        HpirService.ReadLineText or HpirService.ReadStdinText or HpirService.ReadFileText or HpirService.DemandText or HpirService.TextIsNull or HpirService.TextParseNumber or HpirService.TextParseBool
             or HpirService.ConcatTextPending
             or HpirService.ProcessStdout or HpirService.ProcessStderr =>
             HpirTextInputImports.Valid(program, import),
@@ -129,13 +129,18 @@ public static partial class HpirArtifact
         ValidatePointers(layout.BorrowOffsets, layout.Size, "layout borrow");
     }
 
-    private static void ValidatePointers(IReadOnlyList<int> offsets, int extent, string kind)
+    private static void ValidatePointers(IReadOnlyList<int> offsets, int extent, string kind,
+        HpirFunction? function = null, int instruction = -1)
     {
         int next = 0;
         foreach (int offset in offsets)
         {
             if (offset < next || offset > extent - 8)
-                throw new MsyncException($"Invalid HPIR {kind} offset {offset} (extent {extent})");
+            {
+                string context = function is null ? kind : $"{kind} in '{function.Name}'";
+                throw new MsyncException($"Invalid HPIR {context} offset {offset} (extent {extent})",
+                    SourceAt(function, instruction)) { DiagnosticCode = ReadErrorCode };
+            }
             next = offset + 8;
         }
     }
@@ -166,8 +171,8 @@ public static partial class HpirArtifact
         {
             if (map.Instruction <= previous || map.Instruction >= limit || function.Instructions[map.Instruction].Op != HpirOp.Call)
                 throw new MsyncException($"Invalid HPIR safepoint in '{function.Name}'");
-            ValidatePointers(map.RootOffsets, extent, $"base root in '{function.Name}'");
-            ValidatePointers(map.BorrowOffsets, extent, $"borrowed root in '{function.Name}'");
+            ValidatePointers(map.RootOffsets, extent, "base root", function, map.Instruction);
+            ValidatePointers(map.BorrowOffsets, extent, "borrowed root", function, map.Instruction);
             previous = map.Instruction;
         }
         for (int pc = 0; pc < limit; ++pc)
@@ -197,7 +202,17 @@ public static partial class HpirArtifact
         };
         valid = valid && (pc < limit - 1 || instruction.Op is HpirOp.Jump or HpirOp.Branch or HpirOp.Return
             || instruction.Op == HpirOp.Call && IsFailure(program, function.Calls[instruction.A]));
-        if (!valid) throw new MsyncException($"Invalid HPIR instruction in '{function.Name}' at {pc}: {instruction.Op}");
+        if (!valid) throw new MsyncException($"Invalid HPIR instruction in '{function.Name}' at {pc}: {instruction.Op}",
+            SourceAt(function, pc)) { DiagnosticCode = ReadErrorCode };
+    }
+
+    private static SourceSpan? SourceAt(HpirFunction? function, int instruction)
+    {
+        if (function is null) return null;
+        var sources = function.Sources;
+        for (int index = sources.Count - 1; index >= 0; --index)
+            if (sources[index].Instruction <= instruction) return sources[index].Source;
+        return null;
     }
 
     private static bool ValidReturn(HpirProgram program, HpirFunction function, HpirInstruction instruction, int extent)

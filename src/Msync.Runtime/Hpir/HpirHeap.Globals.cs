@@ -11,6 +11,14 @@ internal sealed unsafe partial class HpirHeap
     internal int GlobalCount => globalCount + (sessionRoots?.GlobalCount ?? 0);
     internal HpirSessionState Session => sessionRoots!;
 
+    internal int RememberOrigin(HpirProgram program, HpirDiagnostics diagnostics, int function, int instruction)
+    {
+        if (sessionRoots is null) return 0;
+        return sessionRoots.RememberOrigin(program, diagnostics, function, instruction);
+    }
+
+    internal HpirDiagnosticOrigin? Origin(int token) => token == 0 ? null : sessionRoots?.Origin(token);
+
     internal void AdoptSessionLayouts(IReadOnlyList<HpirLayout> imageLayouts, HpirSessionState roots)
     {
         layouts = imageLayouts;

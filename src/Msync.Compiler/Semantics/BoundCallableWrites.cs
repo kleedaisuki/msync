@@ -54,9 +54,19 @@ internal sealed class BoundCallableWrites
     {
         if (resolved) return;
         resolved = true;
+        if (trace is null) ResolveCore();
+        else trace.Run("compiler.semantic.callable_graph", this, static self => self.ResolveCore(),
+            HirTelemetry.Source(program.Hir.Sources, program.Node(program.Body).Source));
+    }
+
+    private void ResolveCore()
+    {
+        int rounds = 0;
+        long scopeStart = scopeQueries, functionStart = functionQueries;
         bool changed;
         do
         {
+            ++rounds;
             changed = false;
             foreach (var pair in writes)
                 foreach (HirNodeId expression in pair.Value)
@@ -91,6 +101,14 @@ internal sealed class BoundCallableWrites
                         }
             }
         } while (changed);
+        trace?.Metric("fixedpoint.rounds", rounds);
+        trace?.Metric("writes.locations", writes.Count);
+        trace?.Metric("scope.locations", scopes.Count);
+        trace?.Metric("function.locations", functions.Count);
+        trace?.Metric("reachable.templates", reachable.Count);
+        trace?.Metric("call.sites", calls.Count);
+        trace?.Metric("scope.queries", scopeQueries - scopeStart);
+        trace?.Metric("function.queries", functionQueries - functionStart);
     }
 
     internal IEnumerable<HirNodeId> Values(HirLocationId location)
@@ -174,14 +192,14 @@ internal sealed class BoundCallableWrites
                     VisitCalls(children[0]);
                     return;
                 }
-                HirTemplateId[] callees = FunctionValues(children[0], []).ToArray();
+                HirTemplateId[] callees = FunctionValues(children[0], []);
                 targets.UnionWith(callees);
                 if (native is not null && NativeSignatures.TryGet(native, out var signature))
                 {
                     for (int index = 0; index < signature.Parameters.Count && index + 1 < children.Length; index++)
                     {
                         if (signature.Parameters[index].WithoutNull != TypeRef.Function) continue;
-                        HirTemplateId[] callbacks = FunctionValues(children[index + 1], []).ToArray();
+                        HirTemplateId[] callbacks = FunctionValues(children[index + 1], []);
                         targets.UnionWith(callbacks);
                         unknown |= callbacks.Length == 0 && Native(children[index + 1]) is null;
                     }
@@ -341,26 +359,43 @@ internal sealed class BoundCallableWrites
         return changed;
     }
 
-    private IEnumerable<int> ScopeValues(HirNodeId id, HashSet<HirNodeId> active)
+    private long scopeQueries, functionQueries;
+
+    // Set snapshots and child projections are already unique; only merging producers deduplicate.
+    private int[] ScopeValues(HirNodeId id, HashSet<HirNodeId> active)
     {
+        if (trace is not null) ++scopeQueries;
         if (id.IsNone) return [];
-        if (!active.Add(id)) return [];
         HirNode node = program.Node(id);
-        var children = program.Children(id);
-        IEnumerable<int> result = node.Kind switch
+        if (node.Kind is HirKind.Scope or HirKind.AllocateScope)
         {
-            HirKind.Scope or HirKind.AllocateScope => [node.Data],
-            HirKind.ReadLocation or HirKind.ReadStorage => Scope(new(node.Data)).ToArray(),
+            trace?.AddMetric("scope.terminal");
+            return [node.Data];
+        }
+        if (node.Kind is HirKind.ReadLocation or HirKind.ReadStorage)
+        {
+            trace?.AddMetric("scope.terminal");
+            return Scope(new(node.Data)).ToArray();
+        }
+        if (node.Kind is not (HirKind.Block or HirKind.Return or HirKind.Coerce or HirKind.Convert
+            or HirKind.If or HirKind.MemberRead or HirKind.Call))
+        {
+            trace?.AddMetric("scope.no_values");
+            return [];
+        }
+        if (!active.Add(id)) return [];
+        var children = program.Children(id);
+        int[] result = node.Kind switch
+        {
             HirKind.Block => children.Length == 0 ? [] : ScopeValues(children[^1], active),
             HirKind.Return or HirKind.Coerce or HirKind.Convert => children.Length == 0 ? [] : ScopeValues(children[0], active),
-            HirKind.If => ScopeValues(children[1], active).Concat(ScopeValues(children[2], active)).ToArray(),
-            HirKind.MemberRead => ScopeMembers(children[0], node.Text!, active),
-            HirKind.Call => ScopeResults(children[0], active),
+            HirKind.If => ScopeValues(children[1], active).Concat(ScopeValues(children[2], active)).Distinct().ToArray(),
+            HirKind.MemberRead => ScopeMembers(children[0], node.Text!, active).Distinct().ToArray(),
+            HirKind.Call => ScopeResults(children[0], active).Distinct().ToArray(),
             _ => []
         };
-        int[] values = result.Distinct().ToArray();
         active.Remove(id);
-        return values;
+        return result;
     }
 
     private IEnumerable<int> ScopeMembers(HirNodeId receiver, string name, HashSet<HirNodeId> active)
@@ -384,18 +419,32 @@ internal sealed class BoundCallableWrites
         return result;
     }
 
-    private IEnumerable<HirTemplateId> FunctionValues(HirNodeId id, HashSet<HirNodeId> active)
+    private HirTemplateId[] FunctionValues(HirNodeId id, HashSet<HirNodeId> active)
     {
+        if (trace is not null) ++functionQueries;
         if (id.IsNone) return [];
-        if (!active.Add(id)) return [];
         HirNode node = program.Node(id);
+        if (node.Kind == HirKind.TemplateClosure)
+        {
+            trace?.AddMetric("function.terminal");
+            return [program.Hir.TemplateClosures[node.Data].Template];
+        }
+        if (node.Kind is HirKind.ReadLocation or HirKind.ReadStorage)
+        {
+            trace?.AddMetric("function.terminal");
+            return Function(new(node.Data)).ToArray();
+        }
+        if (node.Kind is not (HirKind.Block or HirKind.Return or HirKind.If or HirKind.MemberRead or HirKind.Call))
+        {
+            trace?.AddMetric("function.no_values");
+            return [];
+        }
+        if (!active.Add(id)) return [];
         var children = program.Children(id);
         HirTemplateId[] result = node.Kind switch
         {
-            HirKind.TemplateClosure => [program.Hir.TemplateClosures[node.Data].Template],
-            HirKind.ReadLocation or HirKind.ReadStorage => Function(new(node.Data)).ToArray(),
-            HirKind.Block => children.Length == 0 ? [] : FunctionValues(children[^1], active).ToArray(),
-            HirKind.Return => children.Length == 0 ? [] : FunctionValues(children[0], active).ToArray(),
+            HirKind.Block => children.Length == 0 ? [] : FunctionValues(children[^1], active),
+            HirKind.Return => children.Length == 0 ? [] : FunctionValues(children[0], active),
             HirKind.If => FunctionValues(children[1], active).Concat(FunctionValues(children[2], active)).Distinct().ToArray(),
             HirKind.MemberRead => FunctionMembers(children[0], node.Text!, active).ToArray(),
             HirKind.Call => FunctionResults(children[0], active).ToArray(),

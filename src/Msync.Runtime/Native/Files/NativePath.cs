@@ -4,11 +4,12 @@ internal enum NativePathComponent : byte { Filename, Stem, Extension }
 
 internal readonly struct NativePath(string source, bool windows, char? separator = null)
 {
-    private readonly int rootLength = RootEnd(source, windows);
+    private readonly int rootLength = NativePathView.RootEnd(source, windows);
     public string Source { get; } = source;
     public bool Windows { get; } = windows;
     public char Separator => separator ?? (Windows ? '\\' : '/');
     private ReadOnlySpan<char> Separators => Windows ? "/\\" : "/";
+    private NativePathView View => new(Source, Windows, rootLength);
     public ReadOnlySpan<char> RootNameSpan => Source.AsSpan(0, rootLength);
     public string RootName => Source[..rootLength];
     public bool RootDirectory => Source.Length > rootLength && IsSeparator(Source[rootLength]);
@@ -19,44 +20,23 @@ internal readonly struct NativePath(string source, bool windows, char? separator
     public string Preferred => Windows ? Source.Replace('/', Separator).Replace('\\', Separator) : Source;
     public string[] Parts => Relative.Split(Windows ? ['/', '\\'] : ['/'], StringSplitOptions.RemoveEmptyEntries);
 
-    private int FilenameStart
-    {
-        get
-        {
-            var rest = Source.AsSpan(rootLength);
-            int lastSeparator = Windows ? rest.LastIndexOfAny('/', '\\') : rest.LastIndexOf('/');
-            return rootLength + lastSeparator + 1;
-        }
-    }
+    private int FilenameStart => View.FilenameStart;
 
-    public ReadOnlySpan<char> FilenameSpan => Source.AsSpan(FilenameStart);
+    public ReadOnlySpan<char> FilenameSpan => View.Filename;
     public string Filename => Source[FilenameStart..];
     public string RemoveFilename => Source[..FilenameStart];
-    public ReadOnlySpan<char> StemSpan
-    {
-        get
-        {
-            var filename = FilenameSpan;
-            return filename[..ExtensionStart(filename)];
-        }
-    }
+    public ReadOnlySpan<char> StemSpan => View.Stem;
 
     public string Stem
     {
         get
         {
             int start = FilenameStart;
-            return Source.Substring(start, ExtensionStart(Source.AsSpan(start)));
+            return Source.Substring(start, NativePathView.ExtensionStart(Source.AsSpan(start)));
         }
     }
-    public ReadOnlySpan<char> ExtensionSpan
-    {
-        get
-        {
-            var filename = FilenameSpan;
-            return filename[ExtensionStart(filename)..];
-        }
-    }
+    public ReadOnlySpan<char> ExtensionSpan => View.Extension;
+    internal bool HasParent => View.HasParent;
 
     public string Extension => Source[(Source.Length - ExtensionSpan.Length)..];
 
@@ -109,7 +89,7 @@ internal readonly struct NativePath(string source, bool windows, char? separator
 
     private string Append(ReadOnlySpan<char> right, string? owned)
     {
-        int childRoot = RootEnd(right, Windows);
+        int childRoot = NativePathView.RootEnd(right, Windows);
         bool rooted = right.Length > childRoot && IsSeparator(right[childRoot]);
         bool absolute = rooted && (!Windows || childRoot > 0);
         if (absolute || childRoot > 0 && !right[..childRoot].SequenceEqual(RootNameSpan))
@@ -145,21 +125,4 @@ internal readonly struct NativePath(string source, bool windows, char? separator
         if (!RelativeSpan.IsEmpty && IsSeparator(Source[^1])) yield return "";
     }
 
-    private static int ExtensionStart(ReadOnlySpan<char> filename)
-    {
-        int dot = filename.LastIndexOf('.');
-        return dot > 0 && !filename.SequenceEqual("..") ? dot : filename.Length;
-    }
-
-    private static int RootEnd(ReadOnlySpan<char> text, bool windows)
-    {
-        if (!windows) return 0;
-        if (text.Length >= 2 && char.IsAsciiLetter(text[0]) && text[1] == ':') return 2;
-        if (text.Length < 3 || !WindowsSeparator(text[0]) || !WindowsSeparator(text[1]) || WindowsSeparator(text[2])) return 0;
-        int index = 2;
-        while (index < text.Length && !WindowsSeparator(text[index])) ++index;
-        return index;
-    }
-
-    private static bool WindowsSeparator(char character) => character is '/' or '\\';
 }

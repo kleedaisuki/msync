@@ -13,7 +13,8 @@ internal static unsafe partial class HpirExecutor
         try { Write(frame, destination, (double)Word32.Evaluate((NumericIntrinsic)import.Binding, first, second)); }
         catch (MsyncException error)
         {
-            throw new MsyncException(error.Message, diagnostics.Source(function, pc), error);
+            throw new MsyncException(error.Message, diagnostics.Source(function, pc), error)
+            { DiagnosticCode = error.DiagnosticCode ?? "E0300" };
         }
     }
 }

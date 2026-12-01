@@ -102,9 +102,31 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r tests/Msync.EndToEnd/windows-terminal-requirements.txt
       - name: Install native Linux prerequisites
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev openssh-server
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build zlib1g-dev openssh-server
+      - name: Reuse the pinned target-native LLVM runtime
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: artifacts/native/llvm
+          key: llvm-orc-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('packaging/llvm-runtime.json', 'packaging/llvm_runtime.py', 'packaging/llvm_sha256.py', 'packaging/native/**') }}
       - name: Build and exercise Native AOT portable payload
         run: python packaging/build.py --rid ${{ matrix.rid }} --smoke
+      - name: Verify the glibc deployment floor of the staged native payload
+        if: runner.os == 'Linux'
+        shell: python
+        env:
+          PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+          PACKAGE_NAME: ${{ matrix.name }}
+        run: |
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, 'packaging')
+          from build import verify_linux_glibc_floor
+
+          stage = Path('artifacts/package') / f"msync-{os.environ['PACKAGE_VERSION']}-{os.environ['PACKAGE_NAME']}" / 'bin'
+          for name, floor in verify_linux_glibc_floor(stage, (2, 35)).items():
+              print(f'{name}: glibc {floor}')
       - name: Verify CLI export and transfer publication in the packaged program
         shell: python
         env:
@@ -218,7 +240,9 @@ jobs:
           name: acceptance-${{ matrix.name }}
           if-no-files-found: ignore
           include-hidden-files: true
-          path: .temp/platform-results/language-upgrade/
+          path: |
+            .temp/platform-results/language-upgrade/
+            .temp/package-smoke-*/**
 
   editor:
     needs: [version, native]

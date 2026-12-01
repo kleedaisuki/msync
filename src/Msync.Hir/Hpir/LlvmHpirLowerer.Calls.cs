@@ -62,7 +62,7 @@ public static partial class LlvmHpirLowerer
                     Copy(HpirWidth.U8, ~textResultPointer, TextTag(value), ret.Source);
                 var textRoot = TextCell(value) && !geometry.MixedTextResult(value)
                     ? HpirReturnRoot.Exact : HpirReturnRoot.Borrowed;
-                Add(new(HpirOp.Return, A: Location(value), Immediate: (long)textRoot), ret.Source);
+                Add(new(HpirOp.Return, A: TextAddress(ret, value), Immediate: (long)textRoot), ret.Source);
                 ++textReturns;
                 return;
             }
@@ -157,7 +157,7 @@ public static partial class LlvmHpirLowerer
             {
                 if (abi is not null && geometry.TextParameter(abi.Arguments[index]))
                 {
-                    arguments.Add(Location(argument));
+                    arguments.Add(TextAddress(call, argument));
                     if (geometry.MixedTextResult(abi.Arguments[index])) arguments.Add(TextTag(argument));
                 }
                 else if (abi is not null && geometry.FutureParameter(abi.Arguments[index]))

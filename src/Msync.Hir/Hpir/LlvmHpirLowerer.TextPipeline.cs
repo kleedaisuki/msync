@@ -9,9 +9,12 @@ public static partial class LlvmHpirLowerer
     private sealed partial class Geometry
     {
         internal enum TextPipelineStep : byte { Map, Filter, Take }
-        internal sealed record TextPipelineShape(bool File, LlvmFunction Map, LlvmFunction? Filter, bool Bounded);
+        internal sealed record TextPipelineShape(bool File, LlvmFunction Map, LlvmFunction? Filter, bool Bounded)
+        {
+            public LlvmType Item => Map.ReturnType;
+        }
         private readonly Dictionary<LlvmValue, TextPipelineShape?> textPipelines = [];
-        private int textPipelineAlloc = -1;
+        private int textPipelineAlloc = -1, pathBufferGrow = -1;
 
         internal TextPipelineShape? TextPipeline(LlvmValue value)
         {
@@ -27,13 +30,17 @@ public static partial class LlvmHpirLowerer
             var upstream = call.GetArgument(0);
             if (NativeRangeCall(call, "ranges.transform") && LiveTextPlan(upstream) is { } file
                 && ReadyUnaryCallback(call.GetArgument(1)) is { } map
-                && StringValue(map.Arguments[Captures(map)]) && map.ReturnType.IsDoubleTy())
+                && StringValue(map.Arguments[Captures(map)])
+                && (map.ReturnType.IsDoubleTy() || IsPathRecord(map.ReturnType)))
+            {
+                if (IsPathRecord(map.ReturnType)) CheckPathRecord(map.ReturnType, call.Source);
                 return new(file, map, null, false);
+            }
             if (IsTransformTake(call) && TextPipeline(upstream) is { } input)
                 return input with { Bounded = true };
             if (NativeRangeCall(call, "ranges.filter") && TextPipeline(upstream) is { Filter: null, Bounded: false } mapped
-                && ReadyUnaryCallback(call.GetArgument(1)) is { } filter
-                && filter.Arguments[Captures(filter)].Type.IsDoubleTy() && filter.ReturnType.IsIntegerTy(1))
+                && UnaryCallback(call.GetArgument(1)) is { } filter
+                && filter.Arguments[Captures(filter)].Type == mapped.Item && filter.ReturnType.IsIntegerTy(1))
                 return mapped with { Filter = filter };
             return null;
         }
@@ -50,6 +57,15 @@ public static partial class LlvmHpirLowerer
             Imports.Add(new(HpirService.AllocateObject, layout, HpirWidth.U64, []));
             return textPipelineAlloc;
         }
+
+        internal int TextPipelineBufferGrow(TextPipelineShape shape)
+        {
+            if (!IsPathRecord(shape.Item)) return TransformImport(HpirService.RangeBufferGrow);
+            if (pathBufferGrow >= 0) return pathBufferGrow;
+            pathBufferGrow = Imports.Count;
+            Imports.Add(HpirTransformImports.Grow(AddLayout(HpirPathImports.BorrowedRecord())));
+            return pathBufferGrow;
+        }
     }
 
     private static class TextPipelineArguments
@@ -61,9 +77,12 @@ public static partial class LlvmHpirLowerer
     {
         private readonly record struct TextPipelineCursor(
             Geometry.TextPipelineShape Shape, LlvmValue Owner, int Handle, int Remaining,
-            int Line, int LineAddress, int[] Map, int[] Filter);
+            int Line, int LineAddress, int[] Map, int[] Filter, Geometry.Leaf[] Leaves);
+        private readonly record struct PipelineRoots(int Snapshot, int Line, int Item, Geometry.Leaf[] Leaves);
         private readonly Dictionary<LlvmCallInstruction, TextPipelineCursor> textPipelineCursors = [];
-        private int textPipelinePlans, textPipelinePullSites, textPipelinePredicateSites;
+        private Dictionary<int, PipelineRoots>? textPipelineRoots;
+        private int textPipelinePlans, textPipelinePullSites, textPipelinePredicateSites, textPipelineSnapshots,
+            textPipelinePathPulls, textPipelineOpens, textPipelineCloses;
 
         private bool TryTextPipeline(LlvmCallInstruction call)
         {
@@ -71,6 +90,12 @@ public static partial class LlvmHpirLowerer
             if (geometry.TextPipeline(call) is not null)
             {
                 EmitTextPipelinePlan(call, geometry.PipelineStep(call));
+                return true;
+            }
+            if (call.ArgumentCount == 1 && geometry.NativeRangeCall(call, "ranges.materialize")
+                && geometry.TextPipeline(call.GetArgument(0)) is { } materialized)
+            {
+                MaterializeTextPipeline(call, materialized);
                 return true;
             }
             if (!geometry.IteratorOperation(target, out var operation)) return false;
@@ -86,8 +111,9 @@ public static partial class LlvmHpirLowerer
                 CloseTextPipeline(call, cursor);
                 return true;
             }
-            if (operation != LlvmIteratorOperation.Next || !DoubleItem(call.GetArgument(1))) return false;
-            NextTextPipeline(call, cursor);
+            if (operation != LlvmIteratorOperation.Next || call.GetArgument(1) is not LlvmAllocaInstruction output
+                || output.AllocatedType != cursor.Shape.Item) return false;
+            PullTextPipeline(call, cursor, storage[output], Location(call));
             return true;
         }
 
@@ -142,23 +168,56 @@ public static partial class LlvmHpirLowerer
             RangeSourcePoint(call.Source);
             EmitCall(call, ~geometry.LiveTextImport(HpirTextRangeImports.Open(shape.File)), handle, [~plan], safepoint: false);
             LinkCursorBranch(empty, code.Count, empty + 1);
-            return new(shape, source, handle, remaining, line, address, map, filter);
+            ++textPipelineOpens;
+            return new(shape, source, handle, remaining, line, address, map, filter,
+                Aggregate(shape.Item) ? geometry.Leaves(shape.Item) : []);
         }
 
-        private void NextTextPipeline(LlvmCallInstruction call, TextPipelineCursor cursor)
+        private void MaterializeTextPipeline(LlvmCallInstruction call, Geometry.TextPipelineShape shape)
         {
-            int available = Location(call), number = Reserve(8, 8);
+            int snapshot = Location(call);
+            var cursor = OpenTextPipeline(call, call.GetArgument(0), shape);
+            InitializeWordSnapshot(call, snapshot);
+            allocatedTransforms.Add(call);
+            int size = geometry.ElementBytes(shape.Item);
+            int item = Reserve(size, sizeof(ulong));
+            CollectItems(call, snapshot, size, cursor.Leaves, available =>
+            {
+                PullTextPipeline(call, cursor, item, available, snapshot);
+                return (item, cursor.Leaves.Length != 0 ? item : -1);
+            }, static (_, _, input) => input, geometry.TextPipelineBufferGrow(shape));
+            CloseTextPipeline(call, cursor);
+            ++textPipelineSnapshots;
+        }
+
+        private void PullTextPipeline(LlvmInstruction call, TextPipelineCursor cursor, int output, int available, int snapshot = -1)
+        {
             var source = call.Source;
+            int item = snapshot >= 0 ? output : Reserve(geometry.ElementBytes(cursor.Shape.Item), sizeof(ulong));
+            int resultAddress = -1;
+            if (cursor.Leaves.Length != 0)
+            {
+                resultAddress = Reserve(8, 8);
+                Add(new(HpirOp.AddressOf, resultAddress, item), source);
+            }
             int atLimit = BranchWhenZero(call, cursor.Remaining);
             int pull = code.Count;
+            RecordPipelineRoots(pull, snapshot);
             RangeSourcePoint(source);
             EmitCall(call, ~geometry.LiveTextImport(HpirTextRangeImports.Next()), available, [cursor.Handle, cursor.LineAddress]);
             int hasLine = CursorBranch(available, source);
-            EmitRangeCallback(call, cursor.Shape.Map, cursor.Map, cursor.Line, number);
+            RecordPipelineRoots(code.Count, snapshot, line: cursor.Line);
+            if (resultAddress >= 0)
+            {
+                RangeSourcePoint(source);
+                EmitCall(call, ids[cursor.Shape.Map], -1, [resultAddress, .. cursor.Map, cursor.Line]);
+            }
+            else EmitRangeCallback(call, cursor.Shape.Map, cursor.Map, cursor.Line, item);
             if (cursor.Shape.Filter is { } predicate)
             {
                 int accepted = Reserve(1, 1);
-                EmitRangeCallback(call, predicate, cursor.Filter, number, accepted);
+                CallRangePredicate(call, predicate, cursor.Filter, item, geometry.Leaves(cursor.Shape.Item),
+                    accepted, snapshot, rootItem: true);
                 int keep = CursorBranch(accepted, source);
                 LinkCursorBranch(keep, code.Count, pull);
                 ++textPipelinePredicateSites;
@@ -166,7 +225,13 @@ public static partial class LlvmHpirLowerer
             int one = Reserve(8, 8);
             Add(new(HpirOp.ConstU64, one, Immediate: 1), source);
             Add(new(HpirOp.SubU64, cursor.Remaining, cursor.Remaining, one), source);
-            Copy(HpirWidth.U64, Memory(call.GetArgument(1)), number, source);
+            if (item != output)
+            {
+                if (cursor.Leaves.Length == 0) Copy(HpirWidth.U64, output, item, source);
+                else
+                    foreach (var leaf in cursor.Leaves)
+                        Copy(Width(leaf.Type), output + leaf.Offset, item + leaf.Offset, source);
+            }
             int done = code.Count;
             Add(new(HpirOp.Jump), source);
 
@@ -177,14 +242,22 @@ public static partial class LlvmHpirLowerer
             LinkCursorBranch(hasLine, hasLine + 1, exhausted);
             code[done] = code[done] with { A = code.Count };
             ++textPipelinePullSites;
+            if (cursor.Leaves.Length != 0) ++textPipelinePathPulls;
         }
 
-        private void CloseTextPipeline(LlvmCallInstruction call, TextPipelineCursor cursor)
+        private void RecordPipelineRoots(int pc, int snapshot = -1, int line = -1, int item = -1, Geometry.Leaf[]? leaves = null)
+        {
+            if (snapshot >= 0 || line >= 0 || item >= 0 && leaves is { Length: > 0 })
+                (textPipelineRoots ??= []).Add(pc, new(snapshot, line, item, leaves ?? []));
+        }
+
+        private void CloseTextPipeline(LlvmInstruction call, TextPipelineCursor cursor)
         {
             int absent = BranchWhenZero(call, cursor.Handle);
             RangeSourcePoint(call.Source);
             EmitCall(call, ~geometry.LiveTextImport(HpirTextRangeImports.Close()), -1, [cursor.Handle], safepoint: false);
             LinkCursorBranch(absent, code.Count, absent + 1);
+            ++textPipelineCloses;
         }
 
         private void ReportTextPipelines(CompilationTrace? trace)
@@ -193,6 +266,11 @@ public static partial class LlvmHpirLowerer
             trace?.Metric("range.text_pipeline.cursor_sites", textPipelineCursors.Count);
             trace?.Metric("range.text_pipeline.pull_sites", textPipelinePullSites);
             trace?.Metric("range.text_pipeline.predicate_sites", textPipelinePredicateSites);
+            trace?.Metric("range.text_pipeline.path_pull_sites", textPipelinePathPulls);
+            trace?.Metric("range.text_pipeline.materializations", textPipelineSnapshots);
+            trace?.Metric("range.text_pipeline.opens", textPipelineOpens);
+            trace?.Metric("range.text_pipeline.closes", textPipelineCloses);
+            trace?.Metric("range.text_pipeline.synthetic_root_sites", textPipelineRoots?.Count ?? 0);
         }
     }
 }

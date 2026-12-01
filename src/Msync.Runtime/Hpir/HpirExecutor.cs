@@ -39,7 +39,8 @@ internal static unsafe partial class HpirExecutor
         var diagnostics = new HpirDiagnostics(program, census, options?.Timeline);
         var stack = new HpirStack(diagnostics);
         using RuntimeTimelineScope? trace = diagnostics.BeginExecution(program.EntryPoint);
-        trace?.SetAttribute("dispatch.engine", image is null ? "physical.interpreter" : "machine.x64");
+        trace?.SetAttribute("dispatch.engine", image is null ? "physical.interpreter" : $"machine.{image.Backend}");
+        if (image is not null) trace?.SetAttribute("jit.backend", image.Backend);
         HpirMachineImage.State machineState = default;
         MachineExecution machine = new(&machineState);
         HpirLiteralBank literals = default;
@@ -49,6 +50,7 @@ internal static unsafe partial class HpirExecutor
         Action<RuntimeObservation>? observer = options?.Observe;
         long initialization = observer is null ? 0 : Stopwatch.GetTimestamp();
         int pc = 0;
+        Exception? executionFailure = null;
         try
         {
             if (program.Stage != HpirStage.Executable)
@@ -76,7 +78,7 @@ internal static unsafe partial class HpirExecutor
                 directory.BeginExecution(program.Context);
                 anchors = anchors with { Authority = directory };
             }
-            machine.Start(program, image, mode, literals.Addresses, globals, token);
+            machine.Start(program, image, mode, literals.Addresses, globals, diagnostics, token);
             int entry = program.EntryPoint;
             HpirFunction root = program.Functions[entry];
             byte* frame = stack.Enter(entry, root.FrameBytes, -1, null);
@@ -95,6 +97,9 @@ internal static unsafe partial class HpirExecutor
             var site = new HpirWorkSite(options?.Timeline, diagnostics.Source(entry, -1), entry);
             if (work.SessionWork) session?.RetainTextWork(work, site);
             Exception? cleanup = work.Settle(abort: false, site, work.SessionWork);
+            if (work.SessionWork && session?.PublishCompletedInputs(program, work, diagnostics, census) is { } publication)
+                cleanup = cleanup is null ? publication
+                    : new AggregateException("HPIR work cleanup and completed input publication failed.", cleanup, publication);
             int failedTransfers = work.FailedTransfers;
             trace?.SetMetric("transfers.failed", failedTransfers);
             if (failedTransfers != 0) trace?.Complete(success: false);
@@ -109,13 +114,18 @@ internal static unsafe partial class HpirExecutor
             var site = new HpirWorkSite(options?.Timeline, diagnostics.Source(function, pc), function, pc);
             if (work?.SessionWork == true) session?.RetainTextWork(work, site);
             Exception? cleanup = work?.Settle(abort: true, site, work.SessionWork);
+            if (work?.SessionWork == true && session?.PublishCompletedInputs(program, work, diagnostics, census) is { } publication)
+                cleanup = cleanup is null ? publication
+                    : new AggregateException("HPIR work cleanup and completed input publication failed.", cleanup, publication);
             Exception failure = cleanup is null ? error : new AggregateException("HPIR execution and work cleanup failed.", error, cleanup);
+            executionFailure = failure;
             if (trace is not null) diagnostics.Failure(trace, failure, function, pc, stack.ActiveFrames());
             if (cleanup is not null) throw failure;
             throw;
         }
         finally
         {
+            int function = stack.Current == null ? program.EntryPoint : stack.Current->Function;
             stack.Dispose();
             if (session is null) heap?.Dispose();
             literals.Dispose();
@@ -130,7 +140,20 @@ internal static unsafe partial class HpirExecutor
                     profile!.PublishHpir(program, census);
                 }
             }
-            finally { machine.Dispose(); }
+            finally
+            {
+                try { machine.Dispose(); }
+                catch (MsyncException cleanup) when (cleanup.DiagnosticCode == "E0402")
+                {
+                    MsyncException cause = new(cleanup.Message, diagnostics.Source(function, pc)
+                        ?? diagnostics.Source(function, -1), cleanup)
+                    { DiagnosticCode = "E0402" };
+                    Exception failure = executionFailure is null ? cause
+                        : new AggregateException("HPIR execution and machine cleanup failed.", executionFailure, cause);
+                    trace?.Fail(failure);
+                    throw failure;
+                }
+            }
         }
     }
 
@@ -158,7 +181,8 @@ internal static unsafe partial class HpirExecutor
                 if (fromMachine)
                 {
                     counts?.MachineEnter();
-                    pc = machine.Enter(ref stack, pc, frame, work?.InnermostFrame ?? 0);
+                    pc = machine.Enter(ref stack, pc, frame, work?.InnermostFrame ?? 0, heap);
+                    machine.ThrowAllocationFailure();
                     physicalStart = pc;
                     HpirStack.Frame* active = stack.Current;
                     frame = HpirStack.Data(active);

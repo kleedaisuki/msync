@@ -110,6 +110,40 @@ cases, merged blocks and requested resimplifications. Recording-disabled callers
 do not allocate the metrics map. Shared CFG and value-tracking operations feed
 actual work into the same map.
 
+### Common-sink scratch ownership (2026-12-01)
+
+The recorded `44068d73` Set and B+ compiles make 683 and 6,576 common-sink
+attempts respectively. Of those, 618 and 5,709 reject at the unchanged condition
+of fewer than two unconditional predecessors. The old managed entry constructed
+the sinker object, its PHI operand dictionary, and a predecessor list before
+that decision. The pinned source creates the PHI operand map after admission.
+See `artifacts/benchmarks/deep-optimization/current-bottlenecks/` for the frozen
+compilation recordings; these counts establish avoided scratch work, not a
+standalone elapsed-time improvement.
+
+The predecessor scan now keeps its first unconditional predecessor in a local
+and constructs the ordered list and sinker scratch only upon the second. It
+still scans every predecessor, preserves encounter order and multiplicity, and
+retains the non-unconditional-predecessor flag used by partial sinking. The
+existing `optimizer.llvm-simplifycfg.sink-common-code` span continues to cover
+every attempt, including the original rejection reason. Additional counters are
+`sink.scratch.created`, `sink.scratch.deferred`, and
+`sink.unconditional_predecessors`; recording-disabled work allocates no metric
+map.
+
+Lockstep candidate rows are retained rather than copied: advancing the cursor
+constructs a distinct predecessor row, so earlier candidate arrays are immutable
+until the sink commits. Replacing the advancement LINQ projection with a direct
+array fill preserves that lifetime and ordering. The zero/one-unconditional
+predecessor fixtures in `SimplifyCfgCoreProperties` check the unchanged graph
+and precise deferred-scratch census. `HpirPipeline common-sink-test` checks actual
+two-load sinking with distinct address ABI annotations, then executes the chosen
+original location after portable and bound HPIR round-trips. These checks passed
+against the frozen changed managed product assemblies in
+`.temp/compiler3/cfg-scratch-check/`; its build/run logs retain the receipts.
+The older `LlvmIr/SinkOperandAbiChecks` still names retired Native2 APIs and is
+not used as an execution fallback or as evidence for this change.
+
 The integrated cohort builds with zero warnings and errors
 ([build log](../../artifacts/diagnostics/llvm-scalar-cohort/build.log)). The
 focused real-IR CFG suite now passes with the source-context, PHI dispatch and

@@ -55,14 +55,28 @@ public static class HpirTransformImports
         HpirService.RangeTransformTake => ValidTake(program, import),
         HpirService.RangeBound => ValidBound(import),
         HpirService.RangeTransformOpen => import.Binding == 0 && Signature(import, Open()),
-        HpirService.RangeBufferGrow => (Matches(program, import.Binding, ElementLayout(false))
-            || Matches(program, import.Binding, ElementLayout(true))) && Signature(import, Grow(import.Binding)),
+        HpirService.RangeBufferGrow => ValidGrow(program, import),
         HpirService.RangePackWords => (uint)import.Binding < (uint)program.Layouts.Count
             && program.Layouts[import.Binding].Size > 0
             && import.Result == HpirWidth.U64 && import.Arguments.Length >= 4 && (import.Arguments.Length & 1) == 0
             && import.Arguments.All(static width => width == HpirWidth.U64),
         _ => false
     };
+
+    private static bool ValidGrow(HpirProgram program, HpirImport import)
+    {
+        if ((uint)import.Binding >= (uint)program.Layouts.Count || import.Result != HpirWidth.U64
+            || import.Arguments is not [HpirWidth.U64, HpirWidth.U64, HpirWidth.U64]) return false;
+        var layout = program.Layouts[import.Binding];
+        if (layout.Alignment != sizeof(ulong) || layout.PointerOffsets.Count != 0) return false;
+        return layout.Size switch
+        {
+            sizeof(ulong) => layout.BorrowOffsets is [] or [0],
+            HpirPathImports.PathBytes => layout.BorrowOffsets is [HpirPathImports.Raw, HpirPathImports.Directory,
+                HpirPathImports.Home, HpirPathImports.Spelling, HpirPathImports.EndpointAddress],
+            _ => false
+        };
+    }
 
     private static bool ValidBound(HpirImport import)
     {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -13,32 +14,93 @@ internal sealed partial class LanguageServer
             && parameters.EnumerateArray().Any(property => property.ValueKind == JsonValueKind.String && property.GetString() == "documentation");
     }
 
-    private JsonObject ResolveCompletion(JsonElement parameters)
+    private JsonObject ResolveCompletion(JsonElement parameters, string? parent)
     {
-        JsonObject item = JsonNode.Parse(parameters.GetRawText())!.AsObject();
+        using var trace = observation?.BeginCompletionResolve(parent);
+        long allocated = trace is null ? 0 : GC.GetAllocatedBytesForCurrentThread();
+        try
+        {
+            JsonObject item = BuildResolvedCompletion(parameters, trace);
+            trace?.SetMetric("managed.allocated_bytes", trace is null ? 0 : GC.GetAllocatedBytesForCurrentThread() - allocated);
+            trace?.Complete();
+            return item;
+        }
+        catch (Exception error) { trace?.Fail(error); throw; }
+    }
+
+    private JsonObject BuildResolvedCompletion(JsonElement parameters, TelemetrySpan? trace)
+    {
+        long copied = trace is null ? 0 : Stopwatch.GetTimestamp();
+        // The returned DOM owns its backing document, independently of the input PDU.
+        JsonObject item = parameters.ValueKind == JsonValueKind.Object
+            ? JsonObject.Create(parameters.Clone())! : JsonNode.Parse(parameters.GetRawText())!.AsObject();
+        trace?.SetMetric("completion.resolve.copy_ns", (long)Stopwatch.GetElapsedTime(copied).TotalNanoseconds);
+        trace?.SetAttribute("completion.resolve.copy", "owned-element");
+        trace?.SetAttribute("completion.resolve.outcome", "foreign-data");
         if (!parameters.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() != 3
             || data[0].ValueKind != JsonValueKind.String || data[0].GetString() != "msync") return item;
         long generation = data[1].GetInt64();
-        var document = documents.Values.FirstOrDefault(candidate => candidate.Generation == generation);
+        trace?.SetMetric("document.generation", generation);
+        var entry = documents.FirstOrDefault(candidate => candidate.Value.Generation == generation);
+        var document = entry.Value;
+        trace?.SetAttribute("completion.resolve.outcome", "stale-generation");
         if (document?.Analysis is null) return item;
+        if (trace is not null) LanguageServerObservation.ResolveDocument(trace, entry.Key, document);
         string label = parameters.GetProperty("label").GetString()!;
-        var member = document.Analysis.Resolve(data[2].GetInt32(), label);
+        int offset = data[2].GetInt32();
+        trace?.SetMetric("completion.source_offset", offset);
+        long lookup = trace is null ? 0 : Stopwatch.GetTimestamp();
+        var member = document.Analysis.Resolve(offset, label);
+        trace?.SetAttribute("completion.resolve.lookup", "semantic");
         if (member is null && label.StartsWith('$'))
+        {
             member = Msync.Compiler.EditorCompiler.BuiltinBindings.FirstOrDefault(candidate => candidate.Name == label);
-        if (member is not null) item["documentation"] = Documentation(member.Description);
+            trace?.SetAttribute("completion.resolve.lookup", "builtin");
+        }
+        trace?.SetMetric("completion.resolve.lookup_ns", (long)Stopwatch.GetElapsedTime(lookup).TotalNanoseconds);
+        if (member is not null)
+        {
+            long rendered = trace is null ? 0 : Stopwatch.GetTimestamp();
+            item["documentation"] = Documentation(member.Description);
+            trace?.SetMetric("completion.resolve.render_ns", (long)Stopwatch.GetElapsedTime(rendered).TotalNanoseconds);
+            trace?.SetMetric("completion.resolve.documentation_utf16_units", member.Description.Length);
+        }
+        trace?.SetAttribute("completion.resolve.outcome", member is null ? "not-found" : "documented");
         return item;
     }
 
-    private static JsonNode? Hover(EditorDocument document, JsonElement parameters)
+    private JsonNode? Hover(EditorDocument document, JsonElement parameters, string uri, string? parent)
     {
-        int offset = Offset(document.Source, parameters.GetProperty("position"));
+        using var trace = observation?.BeginHover(parent, uri, document);
+        long allocated = trace is null ? 0 : GC.GetAllocatedBytesForCurrentThread();
+        try
+        {
+            int offset = Offset(document.Source, parameters.GetProperty("position"));
+            trace?.SetMetric("hover.source_offset", offset);
+            trace?.SetAttribute("hover.lookup", "single-match");
+            JsonNode? result = BuildHover(document, offset, trace);
+            trace?.SetMetric("managed.allocated_bytes", trace is null ? 0 : GC.GetAllocatedBytesForCurrentThread() - allocated);
+            trace?.Complete();
+            return result;
+        }
+        catch (Exception error) { trace?.Fail(error); throw; }
+    }
+
+    private static JsonNode? BuildHover(EditorDocument document, int offset, TelemetrySpan? trace)
+    {
         var occurrence = document.Analysis?.OccurrenceAt(offset);
+        trace?.SetMetric("hover.occurrence_selected", occurrence is null ? 0 : 1);
         if (occurrence is not null)
+        {
+            trace?.SetAttribute("hover.kind", "semantic");
+            trace?.SetMetric("hover.selected_offset", occurrence.Span.Start);
+            trace?.SetMetric("hover.selected_length", occurrence.Span.Length);
             return new JsonObject
             {
                 ["contents"] = new JsonObject { ["kind"] = "markdown", ["value"] = $"```msync\n{occurrence.Signature}\n```\n\n{occurrence.Description}" },
                 ["range"] = document.Source.Range(occurrence.Span.Start, occurrence.Span.Length)
             };
+        }
         string word = Word(document.Source.Text, offset);
         string? help = word switch
         {
@@ -53,6 +115,7 @@ internal sealed partial class LanguageServer
             "null" => "`Null` is a value type. Use `value is null` to test and refine a nullable binding; postfix `value?` also means **is null**.",
             _ => null
         };
+        trace?.SetAttribute("hover.kind", help is null ? "none" : "keyword");
         return help is null ? null : new JsonObject { ["contents"] = new JsonObject { ["kind"] = "markdown", ["value"] = help } };
     }
 

@@ -163,7 +163,7 @@ public static partial class LlvmHpirLowerer
             var leaves = geometry.Leaves(filter.Recipe.Item);
             foreach (var leaf in leaves)
                 Copy(Width(leaf.Type), item + leaf.Offset, Indirect(selected, leaf.Offset, site), site.Source);
-            PredicateCall(site, filter, item, leaves, available, snapshot);
+            CallRangePredicate(site, filter.Recipe.Predicate, filter.Captures, item, leaves, available, snapshot);
             int accepted = CursorBranch(available, site.Source);
             LinkCursorBranch(finished, code.Count, finished + 1);
             if (cap >= 0) LinkCursorBranch(cap, code.Count, cap + 1);
@@ -181,11 +181,10 @@ public static partial class LlvmHpirLowerer
             ++filterPulls;
         }
 
-        private void PredicateCall(LlvmCallInstruction site, FilterCursor cursor, int item, Geometry.Leaf[] leaves,
-            int result, int snapshot)
+        private void CallRangePredicate(LlvmInstruction site, LlvmFunction target, int[] captures, int item,
+            Geometry.Leaf[] leaves, int result, int snapshot, bool rootItem = false)
         {
-            var target = cursor.Recipe.Predicate;
-            var arguments = new List<int>(leaves.Length + cursor.Captures.Length + 1);
+            var arguments = new List<int>(leaves.Length + captures.Length + 1);
             bool deferred = geometry.FutureResult(target);
             int pending = -1;
             if (deferred)
@@ -195,17 +194,27 @@ public static partial class LlvmHpirLowerer
                 Add(new(HpirOp.AddressOf, ready, result), site.Source);
                 arguments.Add(ready);
             }
-            arguments.AddRange(cursor.Captures);
+            arguments.AddRange(captures);
             foreach (var leaf in leaves) arguments.Add(item + leaf.Offset);
-            if (snapshot >= 0) transformBufferRoots.Add(code.Count, (snapshot, -1));
+            PredicateRoots();
             EmitCall(site, ids[target], deferred ? pending : result, arguments.ToArray());
             if (!deferred) return;
             int readyBranch = BranchWhenZero(site, pending);
             (filterDemands ??= []).Add(code.Count, pending);
-            if (snapshot >= 0) transformBufferRoots.Add(code.Count, (snapshot, -1));
+            PredicateRoots();
             EmitCall(site, ~geometry.DemandImport(HpirWidth.U8, HpirFutureInput.Deferred), result, [pending]);
             LinkCursorBranch(readyBranch, code.Count, readyBranch + 1);
             ++filterWaits;
+
+            void PredicateRoots()
+            {
+                if (rootItem)
+                {
+                    RangeSourcePoint(site.Source);
+                    RecordPipelineRoots(code.Count, snapshot, item: item, leaves: leaves);
+                }
+                else if (snapshot >= 0) transformBufferRoots.Add(code.Count, (snapshot, -1));
+            }
         }
 
         private void ReportVectorFilters(CompilationTrace? trace)

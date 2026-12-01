@@ -30,6 +30,12 @@ public static partial class LlvmHpirLowerer
 
         private void Load(LlvmLoadInstruction load)
         {
+            if (geometry.StoredTextOffset(load.PointerOperand, load.Source) is { } sessionText)
+            {
+                Copy(HpirWidth.U64, Location(load), Memory(load.PointerOperand, sessionText, load), load.Source);
+                LoadStoredTextTag(load);
+                return;
+            }
             if (geometry.TextFieldOffset(load.GetOperandUse(0)) is { } text)
             {
                 Copy(HpirWidth.U64, Location(load), Memory(load.PointerOperand, text, load), load.Source);
@@ -66,7 +72,7 @@ public static partial class LlvmHpirLowerer
 
         private void Store(LlvmStoreInstruction store)
         {
-            if (TryStoreTextField(store) || TryStorePromptInput(store)) return;
+            if (TryStoreTextField(store) || TryStoreSessionText(store)) return;
             int? tail = geometry.FutureStorageDelta(store.GetOperandUse(1));
             if (tail is { } delta)
             {

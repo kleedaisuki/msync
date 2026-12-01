@@ -8,7 +8,10 @@ internal static class LanguageServerHost
     internal static async Task<int> RunAsync(string[] arguments, long entered)
     {
         if (!arguments.Contains("--telemetry-db", StringComparer.Ordinal))
+        {
+            NativeStartup.ReleaseImage(null);
             return await new LanguageServer(static source => Formatter.Format(source)).RunAsync();
+        }
 
         var options = CommandOptions.Parse(arguments.Where(argument => argument != "--language-server").ToArray());
         long configurationStarted = Stopwatch.GetTimestamp();
@@ -19,6 +22,7 @@ internal static class LanguageServerHost
             tracePath: options.TracePath, disabled: options.NoTelemetry, warnings: Console.Error);
         session?.RecordStartup(entered, configurationStarted, exporterStarted);
         session?.SetAttribute("input.kind", "lsp");
+        NativeStartup.ReleaseImage(session);
         try
         {
             int result = await new LanguageServer(static source => Formatter.Format(source), session is null ? null : new(session)).RunAsync();

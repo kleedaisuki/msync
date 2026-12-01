@@ -6,6 +6,24 @@ or a permanent scorecard. Choose the affected journeys before running a matrix.
 
 ## Current baseline
 
+The [current bottleneck map](docs/benchmarks/current-bottlenecks-20261201.md)
+attributes short CLI, source compilation, editor, local synchronization and
+short LLVM JIT costs independently and records the attribution image for each.
+The [crosscut Native AOT matrix](docs/benchmarks/crosscut-performance-20261201.md)
+records all six default groups, repeated suspect application routes,
+and the now-runnable optional Path cohort.
+Its [latest paired cohorts](docs/benchmarks/crosscut-performance-20261201.md#combined-buffered-input-and-scalar-type-resolution-image-95e1033a4639)
+separate default latency and targeted startup/REPL repeats from the
+[earlier checked saturation cohort](docs/benchmarks/crosscut-performance-20261201.md#combined-semantic-graph-and-x64-allocator-image-c3080c857b92).
+
+The [cross-process LLVM and native hot-path results](docs/benchmarks/llvm-code-cache-and-runtime-20261201.md)
+separate fresh-process cache hits from uncached LLVM and existing x64 auto,
+and report identical-input compiler and runtime comparisons.
+
+The [native HPIR/JIT bottleneck analysis](docs/benchmarks/mature-jit-and-native-values-20261201.md)
+compares checked Native AOT candidates against `44068d73`, with default-policy,
+same-artifact cold LLVM, and separately precompiled warm execution controls.
+
 The [compiler/runtime follow-up](docs/benchmarks/compiler-runtime-deep-optimization.md)
 compares against the preceding optimized image, with fresh compilation,
 same-artifact runtime controls, and 45 checked application-route cells.

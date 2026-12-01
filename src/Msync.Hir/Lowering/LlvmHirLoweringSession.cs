@@ -39,6 +39,35 @@ public sealed class LlvmHirLoweringSession
         return (submission, generation.Map.Layout);
     }
 
+    internal void AcceptInputStorage(IReadOnlySet<int>? inputSlots, CompilationTrace? trace)
+    {
+        if (inputSlots is not { Count: > 0 } || acceptedCode?.HpirLayouts is not { TextSlots.Count: > 0 } layouts) return;
+        if (trace?.Detail is not { } detail) _ = PublishInputStorage(layouts, inputSlots);
+        else detail.MeasureDetailed("compiler.session.input_storage", (Owner: this, Layouts: layouts, Inputs: inputSlots),
+            static state => state.Owner.PublishInputStorage(state.Layouts, state.Inputs),
+            metrics: static result => new Dictionary<string, ulong>
+            {
+                ["slots.scanned"] = (ulong)result.Scanned,
+                ["slots.input_ready"] = (ulong)result.Ready,
+                ["slots.completion_retained"] = (ulong)result.Retained
+            });
+    }
+
+    private (int Scanned, int Ready, int Retained) PublishInputStorage(HpirSessionLayouts layouts, IReadOnlySet<int> inputSlots)
+    {
+        HashSet<int>? retained = null;
+        int ready = 0;
+        foreach (int slot in inputSlots)
+        {
+            if (!layouts.TextSlots.Contains(slot)) continue;
+            retained ??= new(layouts.TextSlots);
+            retained.Remove(slot);
+            ++ready;
+        }
+        if (retained is not null) acceptedCode!.HpirLayouts = layouts with { TextSlots = retained };
+        return (inputSlots.Count, ready, layouts.TextSlots.Count - ready);
+    }
+
     internal sealed record Root(HirLocationId Location, int Slot, int Type, string Name);
 
     internal sealed class Generation
@@ -150,7 +179,11 @@ public sealed class LlvmHirLoweringSession
 
 internal sealed record HpirSessionLayouts(IReadOnlyList<HpirLayout> Layouts, Dictionary<int, int> LogicalIds,
     int TextLayout, int AliasLayout, int PathLayout, Dictionary<int, HpirSessionField[]> ScopeLayouts,
-    IReadOnlySet<int> TextSlots, IReadOnlyDictionary<int, HpirSessionSnapshot> SnapshotLayouts);
+    IReadOnlySet<int> TextSlots, IReadOnlyDictionary<int, HpirSessionSnapshot> SnapshotLayouts)
+{
+    internal IReadOnlySet<int> ScalarLayouts { get; init; } = new HashSet<int>();
+    internal IReadOnlySet<LlvmFieldCarrier> FutureFields { get; init; } = new HashSet<LlvmFieldCarrier>();
+}
 internal sealed record HpirSessionTypes(IReadOnlyList<HpirTypeLiteral> Literals,
     Dictionary<TypeRef, int> Ids, IReadOnlyList<TypeRef> Witnesses);
 

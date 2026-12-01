@@ -57,7 +57,13 @@ if (args.Length > 0)
     Check(Lower(file).AsSpan().SequenceEqual(Lower(reduced)), "Loaded real-source HIR preserves source-free lowering");
     Console.WriteLine($"Loaded artifact: {file.Nodes.Length} -> {reduced.Nodes.Length} semantic nodes.");
 }
+checks += BuilderSealProperties.Run(DirectSnapshot, original, payloads);
 Console.WriteLine($"PASS {checks} Typed HIR sealing contracts");
+
+static HirModule DirectSnapshot(HirBuilder builder, HirFunctionId entry, bool isSession) =>
+    (HirModule)typeof(HirBuilder).GetMethod("FreezeSealed",
+        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+        .Invoke(builder, [entry, isSession, ImmutableArray<HirSessionDispatch>.Empty, null, null])!;
 
 void Check(bool value, string message)
 {
@@ -79,7 +85,7 @@ static byte[] Encode(HirModule module)
 static byte[] Lower(HirModule module)
 {
     using MemoryStream stream = new();
-    NativeArtifact.Write(LlvmNativeLowerer.Lower(LlvmHirLowerer.Lower(module)), stream);
+    LlvmCheckpointArtifact.Write(new(LlvmHirLowerer.Lower(module), LlvmCheckpointPhase.Lowered, 0), stream);
     return stream.ToArray();
 }
 static HirModule Fixture()

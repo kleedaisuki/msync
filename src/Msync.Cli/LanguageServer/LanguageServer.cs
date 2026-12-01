@@ -18,7 +18,7 @@ internal sealed partial class LanguageServer(Func<string, string> format, Langua
     private long serverRequest;
     private static readonly string[] Keywords = ["let", "global", "fn", "object", "concept", "typename", "as", "native", "if", "else", "for", "in", "match", "return", "break", "continue", "loop", "release", "acquire", "acqrel", "null", "true", "false", "is", "not", "and", "or", "exists", "decltype", .. LanguageTypes.Names];
 
-    private JsonNode? Handle(string method, JsonElement p)
+    private JsonNode? Handle(string method, JsonElement p, string? requestParent = null)
     {
         if (method == "initialize")
         {
@@ -43,7 +43,7 @@ internal sealed partial class LanguageServer(Func<string, string> format, Langua
             return response;
         }
         if (method == "shutdown") return null;
-        if (method == "completionItem/resolve") return ResolveCompletion(p);
+        if (method == "completionItem/resolve") return ResolveCompletion(p, requestParent);
         if (method == "msync/stdlibSource")
         {
             string uri = p.GetProperty("uri").GetString()!;
@@ -57,33 +57,36 @@ internal sealed partial class LanguageServer(Func<string, string> format, Langua
             try { return new JsonArray(new JsonObject { ["range"] = document.Source.Range(0, text.Length), ["newText"] = format(text) }); }
             catch (Msync.Compiler.Syntax.SyntaxException) { return new JsonArray(); }
         }
-        if (method == "textDocument/completion") return Completions(document, p, lazyDocumentation: completionResolveDocumentation);
-        if (method == "textDocument/semanticTokens/full") return SemanticTokens(document);
+        if (method == "textDocument/completion")
+            return CompletionResponse(Completions(document, Offset(document.Source, p.GetProperty("position")),
+                lazyDocumentation: completionResolveDocumentation));
+        if (method == "textDocument/semanticTokens/full") return SemanticTokens(document, documentUri, requestParent);
         if (method == "textDocument/semanticTokens/full/delta")
-            return SemanticTokens(document, p.GetProperty("previousResultId").GetString());
+            return SemanticTokens(document, documentUri, requestParent, p.GetProperty("previousResultId").GetString());
         if (method == "textDocument/documentSymbol") return Symbols(documentUri, document);
         if (method == "textDocument/definition") return Definition(document, p);
-        if (method == "textDocument/hover") return Hover(document, p);
+        if (method == "textDocument/hover") return Hover(document, p, documentUri, requestParent);
         if (method == "textDocument/codeAction") return CodeActions(documentUri, document, p);
         return null;
     }
 
-    private static JsonArray Completions(EditorDocument document, JsonElement parameters, EditorContext? context = null,
+    private static List<ProtocolCompletionItem> Completions(EditorDocument document, int offset, EditorContext? context = null,
         bool lazyDocumentation = false)
     {
-        int offset = Offset(document.Source, parameters.GetProperty("position"));
         context ??= document.Analysis?.At(offset);
         if (document.Analysis?.IsTypePosition(offset) == true) return TypeCompletions(document.Source, offset, context);
+        var span = Msync.Compiler.Syntax.NameSyntax.SpanAt(document.Source.Text, offset);
+        var range = document.Source.ProtocolRange(span.Start, span.Length);
         if (context?.IsGlobalImport == true)
-            return NameCompletions(document.Source, offset,
-                MemberCompletions(context.Bindings, document.Generation, offset, lazyDocumentation));
-        JsonArray items = MemberCompletions(CompletionMembers(context).Where(member => !member.IsConstraint), document.Generation, offset, lazyDocumentation);
+            return MemberCompletions(context.Bindings, range, document.Generation, offset, lazyDocumentation);
+        var items = MemberCompletions(CompletionMembers(context).Where(member => !member.IsConstraint),
+            range, document.Generation, offset, lazyDocumentation);
         if (context?.Receiver is not null && context.ReceiverKind == EditorReceiverKind.Member)
-            return NameCompletions(document.Source, offset, items);
+            return items;
         foreach (string keyword in Keywords)
-            items.Add((JsonNode)Completion(keyword, null, null, keyword == "global"
-                ? "Explicitly import prior definition-time ancestor locations inside a function; no caller or future lookup." : null, keyword: true));
-        return NameCompletions(document.Source, offset, items);
+            items.Add(new(keyword, 14, new(range, keyword), Documentation: keyword == "global"
+                ? ProtocolDocumentation.Markdown("Explicitly import prior definition-time ancestor locations inside a function; no caller or future lookup.") : null));
+        return items;
     }
 
     private static IEnumerable<SemanticMember> CompletionMembers(EditorContext? context) =>
@@ -91,50 +94,38 @@ internal sealed partial class LanguageServer(Func<string, string> format, Langua
             ? receiver.Members ?? []
             : (context?.Bindings ?? []).Concat(EditorCompiler.BuiltinBindings).DistinctBy(binding => binding.Name, StringComparer.Ordinal);
 
-    private static JsonArray MemberCompletions(IEnumerable<SemanticMember> members, long generation, int offset, bool lazyDocumentation)
+    private static List<ProtocolCompletionItem> MemberCompletions(IEnumerable<SemanticMember> members,
+        ProtocolRange range, long generation, int offset, bool lazyDocumentation)
     {
-        JsonArray items = [];
+        ProtocolCompletionData? data = lazyDocumentation ? new(generation, offset) : null;
+        List<ProtocolCompletionItem> items = [];
         foreach (var member in members)
         {
-            JsonObject item = Completion(member.Name, member.Type, member.Signature,
-                lazyDocumentation ? null : member.Description, semanticRole: member.SemanticRole);
-            if (lazyDocumentation)
-                item["data"] = new JsonArray(JsonValue.Create("msync"), JsonValue.Create(generation), JsonValue.Create(offset));
-            items.Add((JsonNode)item);
+            int kind = member.SemanticRole switch { "function" => 3, "type" => 7, _ => member.Type is "Function" or "Function?" ? 3 : 6 };
+            items.Add(new(member.Name, kind, new(range, member.Name), member.Signature,
+                lazyDocumentation ? null : ProtocolDocumentation.Markdown(member.Description), Data: data));
         }
         return items;
     }
 
-    private static JsonObject Completion(string name, string? type, string? signature, string? description, bool keyword = false, string? semanticRole = null)
-    {
-        JsonObject item = new()
-        {
-            ["label"] = name,
-            ["kind"] = keyword ? 14 : semanticRole switch { "function" => 3, "type" => 7, _ => type is "Function" or "Function?" ? 3 : 6 }
-        };
-        if (signature is not null) item["detail"] = signature;
-        if (description is not null) item["documentation"] = Documentation(description);
-        return item;
-    }
+    private static JsonNode CompletionResponse(List<ProtocolCompletionItem> items) =>
+        ProtocolCompletionConverter.Response(items);
 
     private static JsonObject Documentation(string text) => new() { ["kind"] = "markdown", ["value"] = text };
 
-    private static JsonArray SourceItems(SourceText source, SourceCompletionContext context, IReadOnlyList<SourceCompletionItem> candidates, JsonArray? items = null)
+    private static List<ProtocolCompletionItem> SourceItems(SourceText source, SourceCompletionContext context,
+        IReadOnlyList<SourceCompletionItem> candidates, List<ProtocolCompletionItem>? items = null)
     {
         items ??= [];
+        var range = source.ProtocolRange(context.Start, context.Length);
         foreach (var item in candidates)
         {
-            JsonObject candidate = new()
-            {
-                ["label"] = item.Label,
-                ["kind"] = context.Kind == SourceCompletionKind.Ssh ? 18 : item.IsDirectory ? 19 : 17,
-                ["detail"] = item.Detail,
-                ["filterText"] = item.FilterText ?? context.Qualifier + (context.Quoted ? "\"" : "") + item.Label,
-                ["textEdit"] = new JsonObject { ["range"] = source.Range(context.Start, context.Length), ["newText"] = item.Replacement }
-            };
-            if (item.Detail.StartsWith("String", StringComparison.Ordinal))
-                candidate["documentation"] = Documentation("A String preserves literal text, including whitespace. On the left of `->` it writes that text. Keep a Path prefix such as `./`, or bind the completed value with a `Path` annotation, when you intend to read a file.");
-            items.Add((JsonNode)candidate);
+            var documentation = item.Detail.StartsWith("String", StringComparison.Ordinal)
+                ? ProtocolDocumentation.Markdown("A String preserves literal text, including whitespace. On the left of `->` it writes that text. Keep a Path prefix such as `./`, or bind the completed value with a `Path` annotation, when you intend to read a file.")
+                : (ProtocolDocumentation?)null;
+            items.Add(new(item.Label, context.Kind == SourceCompletionKind.Ssh ? 18 : item.IsDirectory ? 19 : 17,
+                new(range, item.Replacement), item.Detail, documentation,
+                item.FilterText ?? context.Qualifier + (context.Quoted ? "\"" : "") + item.Label));
         }
         return items;
     }

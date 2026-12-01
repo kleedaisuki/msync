@@ -48,14 +48,34 @@ internal sealed partial class SemanticAnalyzer
 
     private HirTypeId ResolveHirType(HirTypeId type, SemanticContext context)
     {
+        HirTypeId resolved = ResolveHirTypeShallow(type, context);
+        HirType description = hir.Types[resolved.Value];
+        if (description.TypeParameter < 0 && description.Shape < 0 && description.Element < 0
+            && description.Alternatives.IsDefaultOrEmpty)
+        {
+            Trace?.AddMetric("type.resolve.terminal");
+            return resolved;
+        }
+        Trace?.AddMetric("type.resolve.graph");
+        return ResolveHirTypeGraph(resolved, context);
+    }
+
+    private HirTypeId ResolveHirTypeGraph(HirTypeId type, SemanticContext context)
+    {
         Dictionary<int, HirTypeId> active = [];
-        return ResolveGraph(ResolveHirTypeShallow(type, context));
+        return ResolveGraph(type);
 
         HirTypeId ResolveGraph(HirTypeId source)
         {
             if (!TypeWitnessAvailable(source, context)) return source;
             HirTypeId resolved = ResolveHirTypeShallow(source, context);
             HirType description = hir.Types[resolved.Value];
+            if (description.TypeParameter < 0 && description.Shape < 0 && description.Element < 0
+                && description.Alternatives.IsDefaultOrEmpty)
+            {
+                Trace?.AddMetric("type.resolve.graph_terminal");
+                return resolved;
+            }
             if (description.Shape >= 0 && active.TryGetValue(description.Shape, out var recursive))
                 return hir.Type(description with { Shape = hir.Types[recursive.Value].Shape });
             if (!NeedsResolution(resolved, [])) return resolved;

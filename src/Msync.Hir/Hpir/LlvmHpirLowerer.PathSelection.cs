@@ -42,11 +42,14 @@ public static partial class LlvmHpirLowerer
 
         internal int LiveSelectionImport(bool observed) =>
             FutureImport(HpirLiveTransferImports.CreateSelection(TransferCompletionLayout(observed)));
+
+        internal int PathSnapshotTransferImport(bool observed) =>
+            FutureImport(HpirLiveTransferImports.CreatePathSnapshot(TransferCompletionLayout(observed)));
     }
 
     private sealed partial class Body
     {
-        private int liveSelectionPlans, liveSelectionTransfers;
+        private int liveSelectionPlans, liveSelectionTransfers, pathSnapshotTransfers;
 
         private bool TryPathSelection(LlvmCallInstruction call)
         {
@@ -82,10 +85,25 @@ public static partial class LlvmHpirLowerer
             return true;
         }
 
+        private bool TryPathSnapshotTransfer(LlvmFileOutInst transfer)
+        {
+            LlvmValue value = transfer.Value;
+            if (!geometry.IsGuestPointer(value.Type) || FutureRoot(value)
+                || geometry.VectorShape(value) is not { } snapshot || !Geometry.IsPathRecord(snapshot.Element))
+                return false;
+            geometry.CheckPathRecord(snapshot.Element, transfer.Source);
+            bool observed = !transfer.UseEmpty;
+            EmitCall(transfer, ~geometry.PathSnapshotTransferImport(observed), observed ? Location(transfer) : -1,
+                [Location(value), PathRecordAddress(transfer.Destination, transfer)], safepoint: observed);
+            ++pathSnapshotTransfers;
+            return true;
+        }
+
         private void ReportLiveSelections(CompilationTrace? trace)
         {
             trace?.Metric("paths.live_selection_plans", liveSelectionPlans);
             trace?.Metric("paths.live_selection_transfers", liveSelectionTransfers);
+            trace?.Metric("paths.snapshot_transfers", pathSnapshotTransfers);
         }
     }
 }

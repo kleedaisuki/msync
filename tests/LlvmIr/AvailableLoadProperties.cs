@@ -70,7 +70,7 @@ internal static class AvailableLoadProperties
         Require(LlvmLoads.FindAvailableLoadedValue(load, block, ref from, 0, alias,
             out _, out uint scanned) is LlvmConstantInt && scanned == 1 && ReferenceEquals(from, memory),
             "Iterator overload treats zero as unlimited and retains the actual candidate position.");
-        return checks;
+        return checks + AliasScratchProperties.Run();
 
         void Require(bool condition, string message)
         {

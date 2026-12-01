@@ -6,6 +6,7 @@ public static class HpirTextInputImports
     public static HpirLayout ConcatLayout() => new(32, 8, []) { BorrowOffsets = [0, 8, 24] };
     public static HpirLayout NullProjection() => new(32, 8, [0]);
     public static HpirLayout NumberProjection() => new(40, 8, [0]);
+    public static HpirLayout BoolProjection() => new(40, 8, [0]);
 
     public static HpirImport ReadLine(int layout) => new(HpirService.ReadLineText, layout, HpirWidth.U64, []);
     public static HpirImport ReadStdin(int layout) => new(HpirService.ReadStdinText, layout, HpirWidth.U64, []);
@@ -17,6 +18,7 @@ public static class HpirTextInputImports
     public static HpirImport Demand() => new(HpirService.DemandText, 0, HpirWidth.U64, [HpirWidth.U64]);
     public static HpirImport IsNull(int layout) => new(HpirService.TextIsNull, layout, HpirWidth.U64, [HpirWidth.U64]);
     public static HpirImport ParseNumber(int layout) => new(HpirService.TextParseNumber, layout, HpirWidth.U64, [HpirWidth.U64]);
+    public static HpirImport ParseBool(int layout) => new(HpirService.TextParseBool, layout, HpirWidth.U64, [HpirWidth.U64]);
 
     internal static bool Valid(HpirProgram program, HpirImport import)
     {
@@ -34,6 +36,7 @@ public static class HpirTextInputImports
             HpirService.ProcessStdout or HpirService.ProcessStderr => LayoutMatches(program, import.Binding, Completion()),
             HpirService.TextIsNull => LayoutMatches(program, import.Binding, NullProjection()),
             HpirService.TextParseNumber => LayoutMatches(program, import.Binding, NumberProjection()),
+            HpirService.TextParseBool => LayoutMatches(program, import.Binding, BoolProjection()),
             _ => false
         };
     }

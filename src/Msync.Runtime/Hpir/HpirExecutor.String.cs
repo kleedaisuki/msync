@@ -39,12 +39,13 @@ internal static unsafe partial class HpirExecutor
         }
         catch (MsyncException error) when (error.Span is null)
         {
-            throw new MsyncException(error.Message, diagnostics.Source(active->Function, pc), error);
+            throw new MsyncException(error.Message, diagnostics.Source(active->Function, pc), error)
+            { DiagnosticCode = error.DiagnosticCode ?? "E0300" };
         }
         catch (Exception error) when (error is ArgumentException or OverflowException)
         {
             throw new MsyncException($"{HpirStringImports.Name(operation)}: {error.Message}",
-                diagnostics.Source(active->Function, pc), error);
+                diagnostics.Source(active->Function, pc), error) { DiagnosticCode = "E0300" };
         }
     }
 

@@ -14,6 +14,9 @@ public static class HpirLiveTransferImports
     public static HpirImport CreateSelection(int completionLayout) =>
         Create(HpirService.LiveTransferSelection, false, completionLayout);
 
+    public static HpirImport CreatePathSnapshot(int completionLayout) =>
+        Create(HpirService.LivePathSnapshotTransfer, false, completionLayout);
+
     private static HpirImport Create(HpirService service, bool text, int completionLayout)
     {
         if (completionLayout < -1 || completionLayout >= int.MaxValue / 2)
@@ -36,6 +39,7 @@ public static class HpirLiveTransferImports
         if (import.Service == HpirService.LiveTransferFutureText && (!text || program.TextLayout < 0)) return false;
         if (import.Service == HpirService.LiveTransferBoolText && !text) return false;
         if (import.Service == HpirService.LiveTransferSelection && (text || program.TextLiterals.Count == 0)) return false;
+        if (import.Service == HpirService.LivePathSnapshotTransfer && (text || !program.PathAnchors)) return false;
         if (layout < 0) return import.Result == HpirWidth.Void;
         return import.Result == HpirWidth.U64 && (uint)layout < (uint)program.Layouts.Count
             && program.Layouts[layout] is { Size: 32, Alignment: 8, PointerOffsets.Count: 0, BorrowOffsets.Count: 0 };

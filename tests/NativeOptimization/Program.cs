@@ -13,6 +13,26 @@ internal static class Program
 
     public static void Main(string[] args)
     {
+        if (args.Contains("--llvm-sccp-cfg-change"))
+        {
+            Console.WriteLine($"PASS LLVM SCCP CFG mutation distinction {LlvmSccpCfgChangeChecks.Run()}");
+            return;
+        }
+        if (args.Contains("--llvm-postdom-contract"))
+        {
+            Console.WriteLine($"PASS LLVM postdominator construction {LlvmPostDominatorConstructionChecks.Run()} cases");
+            return;
+        }
+        if (args.Contains("--llvm-thread-admission"))
+        {
+            Console.WriteLine($"PASS LLVM conditional-thread admission {LlvmConditionalThreadAdmissionChecks.Run()}");
+            return;
+        }
+        if (args.Contains("--llvm-predecessors"))
+        {
+            Console.WriteLine($"PASS LLVM predecessor range {LlvmPredecessorRangeChecks.Run()}");
+            return;
+        }
         if (args.Contains("--liveness"))
         {
             Console.WriteLine($"PASS liveness equivalence {LivenessChecks.Run()}");

@@ -34,7 +34,9 @@ public static partial class LlvmInstCombine
                 {
                     MadeIRChange = true;
                     Count("run.instructions-sunk");
-                    foreach (LlvmUse use in instruction.OperandUses) Worklist.PushValue(use.Value!);
+                    for (int index = 0; index < instruction.OperandCount; ++index)
+                        Worklist.PushValue(instruction.GetOperand(index)!);
+                    Count("sink.operands.requeued", (ulong)instruction.OperandCount);
                 }
                 Builder.SetInsertPoint(instruction);
                 Builder.CurrentSource = instruction.Source;
@@ -75,10 +77,11 @@ public static partial class LlvmInstCombine
         private LlvmInstruction? VisitWithTrace(LlvmInstruction instruction)
         {
             if (Trace is null) return Visit(instruction);
-            Dictionary<string, ulong> before = MetricsSnapshot();
+            VisitMetrics before = visitMetrics ??= new();
+            before.Capture(Metrics!);
             return Trace.MeasureDetailed("optimizer.llvm-instcombine.visit", (Work: this, Instruction: instruction),
                 static state => state.Work.Visit(state.Instruction), attributes: VisitAttributes(instruction),
-                metrics: _ => MetricsDifference(before));
+                metrics: _ => before.Difference(Metrics!));
         }
         private LlvmBasicBlock? GetOptionalSinkBlockForInst(LlvmInstruction instruction)
         {
@@ -86,7 +89,8 @@ public static partial class LlvmInstCombine
             LlvmBasicBlock block = instruction.Parent!;
             LlvmBasicBlock? userParent = null;
             uint users = 0;
-            foreach (LlvmUse use in instruction.Uses)
+            Count("sink.use-chain.walks");
+            for (LlvmUse? use = instruction.FirstUse; use is not null; use = use.Next)
             {
                 Count("sink.users.visited");
                 LlvmUser user = use.User;

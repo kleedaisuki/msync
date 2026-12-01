@@ -5,6 +5,9 @@
     <RootNamespace>Msync.Cli</RootNamespace>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <_NativeStartup Condition="'$(PublishAot)' == 'true' and ('$(RuntimeIdentifier)' == 'linux-x64' or '$(RuntimeIdentifier)' == 'linux-arm64')">true</_NativeStartup>
+    <DefineConstants Condition="'$(_NativeStartup)' == 'true'">$(DefineConstants);MSYNC_NATIVE_STARTUP</DefineConstants>
+    <AllowUnsafeBlocks Condition="'$(_NativeStartup)' == 'true'">true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Msync.Compiler/Msync.Compiler.csproj" />
@@ -13,9 +16,75 @@
     <ProjectReference Include="../../vendor/PrettyPrompt/PrettyPrompt.csproj" />
     <EmbeddedResource Include="../../stdlib/*.msync" />
     <EmbeddedResource Include="Skills/*.md" LogicalName="Msync.Skills.%(Filename)%(Extension)" />
+    <Compile Remove="Native/StartupPackTask.cs" />
+    <DirectPInvoke Include="__Internal!msync_native_startup_receipt;__Internal!msync_native_startup_release" Condition="'$(_NativeStartup)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
     <PackageReference Include="Tomlyn" Version="2.10.1" />
   </ItemGroup>
+  <Target Name="BuildMetadataEntry"
+          DependsOnTargets="SetupOSSpecificProps"
+          Inputs="$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)/Native/metadata_entry.c;@(ReferenceCopyLocalPaths)"
+          Outputs="$(NativeIntermediateOutputPath)metadata-entry.o"
+          Condition="'$(PublishAot)' == 'true' and ('$(RuntimeIdentifier)' == 'linux-x64' or '$(RuntimeIdentifier)' == 'linux-arm64')">
+    <ItemGroup>
+      <_MetadataCore Include="@(ReferenceCopyLocalPaths)"
+                     Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'Msync.Core' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll'" />
+    </ItemGroup>
+    <GetAssemblyIdentity AssemblyFiles="@(_MetadataCore)">
+      <Output TaskParameter="Assemblies" ItemName="_MetadataCoreIdentity" />
+    </GetAssemblyIdentity>
+    <Error Condition="'@(_MetadataCoreIdentity)' == ''" Text="Cannot read the Msync.Core assembly identity for the native metadata entry." />
+    <PropertyGroup>
+      <_MetadataVersion Condition="'%(_MetadataCoreIdentity.Version)' != ''">$([System.Version]::Parse('%(_MetadataCoreIdentity.Version)').ToString(3))</_MetadataVersion>
+      <_MetadataTarget Condition="'$(TargetTriple)' != ''">--target=$(TargetTriple)</_MetadataTarget>
+      <_MetadataSysroot Condition="'$(SysRoot)' != ''">--sysroot=&quot;$(SysRoot)&quot;</_MetadataSysroot>
+    </PropertyGroup>
+    <MakeDir Directories="$(NativeIntermediateOutputPath)" />
+    <Exec Command="&quot;$(CppLinker)&quot; $(_MetadataTarget) $(_MetadataSysroot) -x c -O2 -fPIE -Wall -Wextra -Werror -DMSYNC_VERSION=$(_MetadataVersion) -c &quot;$(MSBuildProjectDirectory)/Native/metadata_entry.c&quot; -o &quot;$(NativeIntermediateOutputPath)metadata-entry.o&quot;" />
+  </Target>
+  <Target Name="LinkMetadataEntry" BeforeTargets="LinkNative" DependsOnTargets="BuildMetadataEntry"
+          Condition="'$(PublishAot)' == 'true' and ('$(RuntimeIdentifier)' == 'linux-x64' or '$(RuntimeIdentifier)' == 'linux-arm64')">
+    <ItemGroup>
+      <!-- LinkNative tracks NativeLibrary as an input; SetupOSSpecificProps has already populated the linker arguments. -->
+      <NativeLibrary Include="$(NativeIntermediateOutputPath)metadata-entry.o" />
+      <LinkerArg Include="&quot;$(NativeIntermediateOutputPath)metadata-entry.o&quot;" />
+      <LinkerArg Include="-Wl,--wrap=main" />
+    </ItemGroup>
+  </Target>
+  <UsingTask TaskName="StartupPackTask" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll"
+             Condition="'$(_NativeStartup)' == 'true'">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildProjectDirectory)/Native/StartupPackTask.cs" />
+    </Task>
+  </UsingTask>
+  <Target Name="BuildNativeStartup" DependsOnTargets="IlcCompile;SetupOSSpecificProps"
+          Inputs="$(MSBuildProjectFullPath);$(NativeObject);$(MSBuildProjectDirectory)/Native/startup_data.c;$(MSBuildProjectDirectory)/Native/StartupPackTask.cs"
+          Outputs="$(NativeIntermediateOutputPath)startup-data.o;$(NativeIntermediateOutputPath)startup-payload.o"
+          Condition="'$(_NativeStartup)' == 'true'">
+    <PropertyGroup>
+      <_StartupTarget Condition="'$(TargetTriple)' != ''">--target=$(TargetTriple)</_StartupTarget>
+      <_StartupSysroot Condition="'$(SysRoot)' != ''">--sysroot=&quot;$(SysRoot)&quot;</_StartupSysroot>
+    </PropertyGroup>
+    <StartupPackTask NativeObject="$(NativeObject)" AssemblyOutput="$(NativeIntermediateOutputPath)startup-payload.S" />
+    <Exec Command="&quot;$(CppLinker)&quot; $(_StartupTarget) $(_StartupSysroot) -x c -O2 -fPIE -Wall -Wextra -Werror -c &quot;$(MSBuildProjectDirectory)/Native/startup_data.c&quot; -o &quot;$(NativeIntermediateOutputPath)startup-data.o&quot;" />
+    <Exec Command="&quot;$(CppLinker)&quot; $(_StartupTarget) $(_StartupSysroot) -x assembler -c &quot;$(NativeIntermediateOutputPath)startup-payload.S&quot; -o &quot;$(NativeIntermediateOutputPath)startup-payload.o&quot;" />
+  </Target>
+  <Target Name="LinkNativeStartup" BeforeTargets="LinkNative" DependsOnTargets="BuildNativeStartup"
+          Condition="'$(_NativeStartup)' == 'true'">
+    <ItemGroup>
+      <NativeLibrary Include="$(NativeIntermediateOutputPath)startup-data.o;$(NativeIntermediateOutputPath)startup-payload.o" />
+      <LinkerArg Include="&quot;$(NativeIntermediateOutputPath)startup-data.o&quot;;&quot;$(NativeIntermediateOutputPath)startup-payload.o&quot;" />
+      <LinkerArg Include="-Wl,--wrap=RhpGetModuleSection" />
+    </ItemGroup>
+  </Target>
+  <Target Name="PackNativeStartup" AfterTargets="LinkNative"
+          Inputs="$(NativeBinary);$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)/Native/StartupPackTask.cs"
+          Outputs="$(NativeIntermediateOutputPath)startup-packed.stamp"
+          Condition="'$(_NativeStartup)' == 'true'">
+    <StartupPackTask Executable="$(NativeBinary)" ReceiptOutput="$(NativeIntermediateOutputPath)startup-pack.json" />
+    <Touch Files="$(NativeIntermediateOutputPath)startup-packed.stamp" AlwaysCreate="true" />
+  </Target>
 </Project>

@@ -53,7 +53,7 @@ public static partial class NativeBuiltins
             HpirPathOp.HasRootDirectory => value.RootDirectory,
             HpirPathOp.HasRootPath => value.RootDirectory || !value.RootNameSpan.IsEmpty,
             HpirPathOp.HasRelativePath => !value.RelativeSpan.IsEmpty,
-            HpirPathOp.HasParentPath => value.Parent.Length > 0,
+            HpirPathOp.HasParentPath => value.HasParent,
             HpirPathOp.HasFilename => !value.FilenameSpan.IsEmpty,
             HpirPathOp.HasStem => !value.StemSpan.IsEmpty,
             HpirPathOp.HasExtension => !value.ExtensionSpan.IsEmpty,

@@ -14,7 +14,8 @@ public static partial class LlvmInstCombine
         {
             Count("gep.visits");
             LlvmValue pointer = gep.PointerOperand;
-            LlvmValue[] indices = gep.Indices.ToArray();
+            var indices = gep.IndexOperands;
+            Count("gep.index_view");
             LlvmType resultType = gep.Type, elementType = gep.SourceElementType;
             if (LlvmInstructionSimplify.SimplifyGepInst(elementType, pointer, indices, gep.NoWrapFlags, Query(gep)) is { } simplified)
             {
@@ -45,7 +46,7 @@ public static partial class LlvmInstCombine
                 return ReplaceInstUsesWith(gep, Builder.CreatePtrAdd(pointer, offset, noWrapFlags: gep.NoWrapFlags));
             }
             LlvmType canonicalElement = elementType is LlvmArrayType array ? array.ElementType : elementType;
-            if (!canonicalElement.IsIntegerTy(8) || indices.Length != 1)
+            if (!canonicalElement.IsIntegerTy(8) || indices.Count != 1)
             {
                 Count("gep.type_canonicalized");
                 return ReplaceInstUsesWith(gep, Builder.CreateGep(elementType, pointer, indices, noWrapFlags: gep.NoWrapFlags));
@@ -68,7 +69,7 @@ public static partial class LlvmInstCombine
             }
             if (gep.IndexCount == 1 && SplitGEPAdd(gep) is { } split) return split;
             if (FoldSelectGEP(gep) is { } threadedSelect) return threadedSelect;
-            if (indices.Length == 1 && gep.NoWrapFlags.IsInBounds && gep.NoWrapFlags.HasNoUnsignedWrap &&
+            if (indices.Count == 1 && gep.NoWrapFlags.IsInBounds && gep.NoWrapFlags.HasNoUnsignedWrap &&
                 indices[0] is LlvmBinaryOperator { Opcode: LlvmOpcode.SRem, HasOneUse: true } remainder &&
                 IsKnownToBeAPowerOfTwo(remainder.Right, true, gep))
             {
@@ -198,7 +199,8 @@ public static partial class LlvmInstCombine
             return true;
         }
 
-        private LlvmInstruction? DeriveGEPInBounds(LlvmGetElementPtrInstruction gep, LlvmValue pointer, IReadOnlyList<LlvmValue> indices)
+        private LlvmInstruction? DeriveGEPInBounds<TIndices>(LlvmGetElementPtrInstruction gep, LlvmValue pointer, TIndices indices)
+            where TIndices : IReadOnlyList<LlvmValue>
         {
             var offset = LlvmAPInt.GetZero(DL.GetIndexTypeSizeInBits(pointer.Type));
             LlvmValue underlying = LlvmValueTracking.StripAndAccumulateConstantOffsets(pointer, DL, ref offset,

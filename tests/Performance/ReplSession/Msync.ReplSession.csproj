@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <AssemblyName>msync-repl-session-probe</AssemblyName>
+    <AssemblyName>Msync.HpirPipeline.Tests</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Msync.Core" HintPath="$(FrozenAssemblies)/Msync.Core.dll" />

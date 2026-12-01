@@ -20,6 +20,11 @@ public static partial class LlvmInstructionSimplify
         SimplifyScalarCall(call, operands, query);
     internal static LlvmValue? SimplifyCall(LlvmCallInstruction call, LlvmValue callee,
         IReadOnlyList<LlvmValue> arguments, BinaryQuery query) => SimplifyCallCore(call, callee, arguments, query);
+    internal static LlvmValue? SimplifyCall(LlvmCallInstruction call, BinaryQuery query)
+    {
+        Count(query.Metrics, "simplify.call.argument_view");
+        return SimplifyCallCore(call, call.CalledOperand, new CallArgumentList(call), query);
+    }
     internal static LlvmValue? SimplifyLoadInst(LlvmLoadInstruction load, LlvmValue pointer, BinaryQuery query) =>
         SimplifyScalarLoad(load, pointer, query);
     internal static LlvmValue? SimplifyInstructionWithOperands(LlvmInstruction instruction,

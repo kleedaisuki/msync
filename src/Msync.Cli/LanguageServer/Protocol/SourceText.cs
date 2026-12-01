@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Msync.Cli;
@@ -25,6 +24,12 @@ internal sealed class SourceText(string text)
         return (line, offset - lines[line]);
     }
 
+    internal int ColumnAt(int offset, ref int line)
+    {
+        while (line + 1 < lines.Length && offset >= lines[line + 1]) line++;
+        return offset - lines[line];
+    }
+
     public JsonObject Range(int offset, int length)
     {
         var start = Coordinates(offset);
@@ -32,12 +37,11 @@ internal sealed class SourceText(string text)
         return new() { ["start"] = Position(start.Line, start.Column), ["end"] = Position(end.Line, end.Column) };
     }
 
-    public JsonElement RangeElement(int offset, int length)
+    internal ProtocolRange ProtocolRange(int offset, int length)
     {
         var start = Coordinates(offset);
         var end = Coordinates(offset + length);
-        return JsonSerializer.SerializeToElement(new ProtocolRange(new(start.Line, start.Column), new(end.Line, end.Column)),
-            LanguageServerJson.Default.ProtocolRange);
+        return new(new(start.Line, start.Column), new(end.Line, end.Column));
     }
 
     private static JsonObject Position(int line, int column) => new() { ["line"] = line, ["character"] = column };

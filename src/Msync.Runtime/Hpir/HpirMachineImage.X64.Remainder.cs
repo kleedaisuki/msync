@@ -8,6 +8,7 @@ internal sealed partial class HpirMachineImage
     {
         private readonly Dictionary<int, long> numberConstants = [];
         internal int RemainderIntegerSites { get; private set; }
+        internal int RemainderSignSplitSites { get; private set; }
         internal int RemainderPowerOfTwoSites { get; private set; }
         internal int RemainderSystemSites { get; private set; }
         internal int NumericConstantsScanned { get; private set; }
@@ -62,20 +63,39 @@ internal sealed partial class HpirMachineImage
             general.Add(Conditional(0x8a));
             general.Add(Conditional(0x85));
             Count(counter + 1);
+            RemainderSignSplitSites++;
+            return SignSplitRemainder(divisor);
+        }
+
+        private int SignSplitRemainder(ulong divisor)
+        {
+            if ((divisor & (divisor - 1)) == 0) RemainderPowerOfTwoSites++;
             Emit(0x66, 0x49, 0x0f, 0x7e, 0xc0); // movq r8,xmm0
-            Emit(0x48, 0x89, 0xc1, 0x48, 0xc1, 0xf9, 0x3f); // mov rcx,rax; sar rcx,63
-            Emit(0x48, 0x31, 0xc8, 0x48, 0x29, 0xc8); // unsigned magnitude, including INT64_MIN
-            if ((divisor & (divisor - 1)) == 0)
-            {
-                RemainderPowerOfTwoSites++;
-                if (divisor - 1 <= uint.MaxValue) { Emit(0x25); Dword((int)(divisor - 1)); }
-                else { Emit(0x48, 0xb9); Qword((long)(divisor - 1)); Emit(0x48, 0x21, 0xc8); }
-            }
-            else ConstantRemainder(divisor);
-            Emit(0xf2, 0x48, 0x0f, 0x2a, 0xc0); // exact integer remainder to binary64
+            Emit(0x4d, 0x85, 0xc0); // test r8,r8 (original sign includes -0)
+            int positive = Conditional(0x89);
+            Emit(0x48, 0x89, 0xc1, 0x48, 0xc1, 0xf9, 0x3f);
+            Emit(0x48, 0x31, 0xc8, 0x48, 0x29, 0xc8);
+            UnsignedRemainder(divisor);
+            Emit(0xf2, 0x48, 0x0f, 0x2a, 0xc0);
             Emit(0x49, 0xc1, 0xe8, 0x3f, 0x49, 0xc1, 0xe0, 0x3f);
-            Emit(0x66, 0x49, 0x0f, 0x6e, 0xc8, 0x66, 0x0f, 0x56, 0xc1); // restore dividend sign, including -0
+            Emit(0x66, 0x49, 0x0f, 0x6e, 0xc8, 0x66, 0x0f, 0x56, 0xc1);
+            int signedComplete = Jump();
+            Patch(positive, Length);
+            UnsignedRemainder(divisor);
+            Emit(0xf2, 0x48, 0x0f, 0x2a, 0xc0);
+            Patch(signedComplete, Length);
             return Jump();
+        }
+
+        private void UnsignedRemainder(ulong divisor)
+        {
+            if ((divisor & (divisor - 1)) != 0)
+            {
+                ConstantRemainder(divisor);
+                return;
+            }
+            if (divisor - 1 <= uint.MaxValue) { Emit(0x25); Dword((int)(divisor - 1)); }
+            else { Emit(0x48, 0xb9); Qword((long)(divisor - 1)); Emit(0x48, 0x21, 0xc8); }
         }
 
         private void ConstantRemainder(ulong divisor)

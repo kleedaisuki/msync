@@ -90,6 +90,7 @@ internal sealed class ReplSession
             ? new(syntax.IsIncomplete, PromptNames, color: TerminalPresentation.Colors(color), describe: DescribePromptBindings, analyze: AnalyzePrompt, colorPolicy: color,
                 workingDirectory: () => execution.WorkingDirectory, telemetry: telemetry) : null;
         editing = prompt is not null;
+        NativeStartup.ReleaseImage(telemetry);
         if (!Console.IsInputRedirected)
             Console.WriteLine(TerminalPresentation.Paint("msync " + ProductVersion.Current, TerminalPresentation.HeadingColor, TerminalPresentation.Colors(color))
                 + (editing ? " — Tab to complete; Shift+Enter for a newline; /help for commands"

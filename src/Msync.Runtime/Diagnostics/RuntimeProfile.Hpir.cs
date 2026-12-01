@@ -65,18 +65,28 @@ public sealed partial class RuntimeProfile
         private readonly Dictionary<int, ulong>? instructions = sites ? [] : null;
         private readonly Dictionary<(int Site, int Target), ulong>? edges = sites ? [] : null;
         private readonly Dictionary<(int Site, int Target), ulong> calls = [];
-        private readonly Dictionary<(int Site, HpirService Service, int Binding), (ulong Calls, ulong Inline)> imports = [];
+        private readonly Dictionary<(int Site, HpirService Service, int Binding), (ulong Calls, ulong Inline, ulong Callback, ulong Bump)> imports = [];
         private readonly Dictionary<int, (ulong Integer, ulong System)> remainders = [];
         private long segmentAllocations, segmentReentries, reserved, released;
-        private ulong entered, returned, machineInstructions, machineEntries, machineCalls, machineReturns;
+        private ulong entered, returned, machineInstructions, machineEntries, machineCalls, machineReturns, machineInlineCalls;
+        private ulong machineAllocationsInline;
+        private ulong machineAllocationsReady, machineAllocationsNoHeap, machineAllocationsCollection, machineAllocationsFailed;
         private long heapObjects, heapPayload, heapReserved, heapReused, collections, stackScans, roots, borrows, rootObjects;
         private ulong heap32, heap48, heap64, heapLarger;
         private long reclaimedObjects, reclaimedBytes, releasedBytes, tracedEdges, workspacePeak, liveBytesPeak;
-        private long borrowCandidates, borrowMatches, borrowCacheHits, borrowAdjacentHits, indexedObjects;
+        private long inputResultsReleased;
+        private long borrowCandidates, borrowMatches, borrowCacheHits, borrowAdjacentHits, borrowMarkSkips, indexedObjects, borrowAdjacentLeafHits;
+        private long borrowOwnerProbes, borrowOwnerHits, borrowOwnerEvictions, borrowOwnerSearches;
+        private long leafMarks, queuedMarks, traceKindClassifications, arrayTraceObjects, listTraceObjects;
+        private int borrowOwnerCapacity;
         private long textReused, textAsciiCase, textUnicodeCase;
         private long textJoinItems, textJoinCodeUnits, formattedFields, formattedUnits;
         private long textRangeYields, textRangeExhaustions, textRangeCodeUnits;
+        private ulong pathComponents, pathComponentInputs, pathComponentOutputs, pathNativeComponents, pathPredicates, pathPredicateInputs, pathPredicateTrue;
+        private ulong pathHostLexical, pathPublishedTexts, pathPublishedUnits, pathReusedTexts;
         private ulong numberParseShortInteger, numberParseGeneral, numberParseInvalid;
+        private ulong futureDemandReady, futureDemandResolve;
+        private ulong futureLiftNodes, futureLiftEdges, futureLiftRaw;
         private ulong rangeBufferGrowths, rangeBufferCopied, rangeBufferCapacity, rangePacks, rangePackedWords, rangePackedBytes;
 
         internal void EnterFrame(ulong hits = 1) => entered += hits;
@@ -98,9 +108,21 @@ public sealed partial class RuntimeProfile
 
         internal void MachineEnter() => machineEntries++;
 
-        internal void MachineCall(int site, int target, ulong hits)
+        internal void MachineAllocation(HpirExecutor.MachineAllocationOutcome outcome)
+        {
+            switch (outcome)
+            {
+                case HpirExecutor.MachineAllocationOutcome.Ready: machineAllocationsReady++; break;
+                case HpirExecutor.MachineAllocationOutcome.NoHeap: machineAllocationsNoHeap++; break;
+                case HpirExecutor.MachineAllocationOutcome.Collection: machineAllocationsCollection++; break;
+                case HpirExecutor.MachineAllocationOutcome.Failed: machineAllocationsFailed++; break;
+            }
+        }
+
+        internal void MachineCall(int site, int target, ulong hits, ulong inlined = 0)
         {
             machineCalls += hits;
+            machineInlineCalls += inlined;
             Count(calls, (site, target), hits);
         }
 
@@ -127,11 +149,13 @@ public sealed partial class RuntimeProfile
         internal void Import(int site, HpirImport import, ulong hits = 1, bool inline = false) =>
             AddImport((site, import.Service, import.Binding), hits, inline ? hits : 0);
 
-        private void AddImport((int Site, HpirService Service, int Binding) site, ulong hits, ulong inline)
+        private void AddImport((int Site, HpirService Service, int Binding) site, ulong hits, ulong inline, ulong callback = 0, ulong bump = 0)
         {
             ref var count = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(imports, site, out _);
             count.Calls += hits;
             count.Inline += inline;
+            count.Callback += callback;
+            count.Bump += bump;
         }
 
         internal void StringReuse() => textReused++;
@@ -149,6 +173,20 @@ public sealed partial class RuntimeProfile
             else if (path == NumberTextPath.General) numberParseGeneral += hits;
             else numberParseInvalid += hits;
         }
+
+        internal void FutureDemand(bool ready, ulong hits = 1)
+        {
+            if (ready) futureDemandReady += hits;
+            else futureDemandResolve += hits;
+        }
+
+        internal void FutureLiftPublished(ulong nodes, ulong dependencies)
+        {
+            futureLiftNodes += nodes;
+            futureLiftEdges += dependencies;
+        }
+
+        internal void FutureLiftRaw() => ++futureLiftRaw;
 
         internal void Formatted(int fields, int units)
         {
@@ -192,6 +230,28 @@ public sealed partial class RuntimeProfile
             rangePackedBytes += items * (ulong)stride;
         }
 
+        internal void MachineAllocationCallback(int site, HpirImport import) =>
+            AddImport((site, import.Service, import.Binding), 0, 0, callback: 1);
+
+        internal void MachineBumpAllocation(int site, HpirImport import, int payload, ulong hits)
+        {
+            ref var counts = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
+                imports, (site, import.Service, import.Binding), out _);
+            hits -= counts.Callback;
+            counts.Bump += hits;
+            machineAllocationsInline += hits;
+            heapObjects += (long)hits;
+            heapPayload += payload * (long)hits;
+            int extent = ((Math.Max(payload, 1) + 15) & ~15) + HpirHeap.MachineBlockHeaderBytes;
+            switch (extent)
+            {
+                case 32: heap32 += hits; break;
+                case 48: heap48 += hits; break;
+                case 64: heap64 += hits; break;
+                default: heapLarger += hits; break;
+            }
+        }
+
         internal void HeapAllocation(long payload, HpirHeap.Allocation allocation)
         {
             heapObjects++;
@@ -207,6 +267,30 @@ public sealed partial class RuntimeProfile
             }
         }
 
+        internal void PathComponent(int input, int output, bool native)
+        {
+            pathComponents++;
+            pathComponentInputs += (ulong)input;
+            pathComponentOutputs += (ulong)output;
+            if (native) pathNativeComponents++;
+        }
+
+        internal void PathPredicate(int input, bool result)
+        {
+            pathPredicates++;
+            pathPredicateInputs += (ulong)input;
+            if (result) pathPredicateTrue++;
+        }
+
+        internal void PathHostLexical() => pathHostLexical++;
+
+        internal void PathPublication(int raw, bool rawChanged, int native, bool nativeChanged)
+        {
+            if (rawChanged) { pathPublishedTexts++; pathPublishedUnits += (ulong)raw; }
+            else pathReusedTexts++;
+            if (nativeChanged) { pathPublishedTexts++; pathPublishedUnits += (ulong)native; }
+        }
+
         internal void Collection(int frames, int locations, int borrowLocations, int marked, HpirHeap.Sweep sweep)
         {
             collections++;
@@ -217,11 +301,24 @@ public sealed partial class RuntimeProfile
             reclaimedObjects += sweep.ReclaimedObjects;
             reclaimedBytes += sweep.ReclaimedBytes;
             releasedBytes += sweep.ReleasedBytes;
+            inputResultsReleased += sweep.InputResultsReleased;
             tracedEdges += sweep.TracedEdges;
+            leafMarks += sweep.LeafMarks;
+            queuedMarks += sweep.QueuedMarks;
+            traceKindClassifications += sweep.TraceKindClassifications;
+            arrayTraceObjects += sweep.ArrayTraceObjects;
+            listTraceObjects += sweep.ListTraceObjects;
             borrowCandidates += sweep.BorrowCandidates;
             borrowMatches += sweep.BorrowMatches;
             borrowCacheHits += sweep.BorrowCacheHits;
             borrowAdjacentHits += sweep.BorrowAdjacentHits;
+            borrowAdjacentLeafHits += sweep.BorrowAdjacentLeafHits;
+            borrowMarkSkips += sweep.BorrowMarkSkips;
+            borrowOwnerProbes += sweep.BorrowOwnerProbes;
+            borrowOwnerHits += sweep.BorrowOwnerHits;
+            borrowOwnerEvictions += sweep.BorrowOwnerEvictions;
+            borrowOwnerSearches += sweep.BorrowOwnerSearches;
+            borrowOwnerCapacity = Math.Max(borrowOwnerCapacity, sweep.BorrowOwnerCapacity);
             indexedObjects += sweep.IndexedObjects;
             workspacePeak = Math.Max(workspacePeak, sweep.TraceWorkspaceBytes);
             liveBytesPeak = Math.Max(liveBytesPeak, sweep.LiveBytes);
@@ -237,7 +334,13 @@ public sealed partial class RuntimeProfile
             machineInstructions += added.machineInstructions;
             machineEntries += added.machineEntries;
             machineCalls += added.machineCalls;
+            machineInlineCalls += added.machineInlineCalls;
             machineReturns += added.machineReturns;
+            machineAllocationsReady += added.machineAllocationsReady;
+            machineAllocationsNoHeap += added.machineAllocationsNoHeap;
+            machineAllocationsCollection += added.machineAllocationsCollection;
+            machineAllocationsFailed += added.machineAllocationsFailed;
+            machineAllocationsInline += added.machineAllocationsInline;
             segmentAllocations += added.segmentAllocations;
             segmentReentries += added.segmentReentries;
             reserved += added.reserved;
@@ -258,11 +361,24 @@ public sealed partial class RuntimeProfile
             reclaimedObjects += added.reclaimedObjects;
             reclaimedBytes += added.reclaimedBytes;
             releasedBytes += added.releasedBytes;
+            inputResultsReleased += added.inputResultsReleased;
             tracedEdges += added.tracedEdges;
+            leafMarks += added.leafMarks;
+            queuedMarks += added.queuedMarks;
+            traceKindClassifications += added.traceKindClassifications;
+            arrayTraceObjects += added.arrayTraceObjects;
+            listTraceObjects += added.listTraceObjects;
             borrowCandidates += added.borrowCandidates;
             borrowMatches += added.borrowMatches;
             borrowCacheHits += added.borrowCacheHits;
             borrowAdjacentHits += added.borrowAdjacentHits;
+            borrowAdjacentLeafHits += added.borrowAdjacentLeafHits;
+            borrowMarkSkips += added.borrowMarkSkips;
+            borrowOwnerProbes += added.borrowOwnerProbes;
+            borrowOwnerHits += added.borrowOwnerHits;
+            borrowOwnerEvictions += added.borrowOwnerEvictions;
+            borrowOwnerSearches += added.borrowOwnerSearches;
+            borrowOwnerCapacity = Math.Max(borrowOwnerCapacity, added.borrowOwnerCapacity);
             indexedObjects += added.indexedObjects;
             textReused += added.textReused;
             textJoinItems += added.textJoinItems;
@@ -274,9 +390,25 @@ public sealed partial class RuntimeProfile
             textRangeYields += added.textRangeYields;
             textRangeExhaustions += added.textRangeExhaustions;
             textRangeCodeUnits += added.textRangeCodeUnits;
+            pathComponents += added.pathComponents;
+            pathComponentInputs += added.pathComponentInputs;
+            pathComponentOutputs += added.pathComponentOutputs;
+            pathNativeComponents += added.pathNativeComponents;
+            pathPredicates += added.pathPredicates;
+            pathPredicateInputs += added.pathPredicateInputs;
+            pathPredicateTrue += added.pathPredicateTrue;
+            pathHostLexical += added.pathHostLexical;
+            pathPublishedTexts += added.pathPublishedTexts;
+            pathPublishedUnits += added.pathPublishedUnits;
+            pathReusedTexts += added.pathReusedTexts;
             numberParseShortInteger += added.numberParseShortInteger;
             numberParseGeneral += added.numberParseGeneral;
             numberParseInvalid += added.numberParseInvalid;
+            futureDemandReady += added.futureDemandReady;
+            futureDemandResolve += added.futureDemandResolve;
+            futureLiftNodes += added.futureLiftNodes;
+            futureLiftEdges += added.futureLiftEdges;
+            futureLiftRaw += added.futureLiftRaw;
             rangePacks += added.rangePacks;
             rangePackedWords += added.rangePackedWords;
             rangePackedBytes += added.rangePackedBytes;
@@ -287,7 +419,7 @@ public sealed partial class RuntimeProfile
             liveBytesPeak = Math.Max(liveBytesPeak, added.liveBytesPeak);
             for (int i = 0; i < opcodes.Length; i++) opcodes[i] += added.opcodes[i];
             foreach (var pair in added.calls) Count(calls, pair.Key, pair.Value);
-            foreach (var (site, counts) in added.imports) AddImport(site, counts.Calls, counts.Inline);
+            foreach (var (site, counts) in added.imports) AddImport(site, counts.Calls, counts.Inline, counts.Callback, counts.Bump);
             foreach (var (site, counts) in added.remainders) MachineRemainder(site, counts.Integer, counts.System);
             if (instructions is not null)
                 foreach (var pair in added.instructions!) Count(instructions, pair.Key, pair.Value);
@@ -318,6 +450,12 @@ public sealed partial class RuntimeProfile
                 ["calls"] = (ulong)entered, ["returns"] = (ulong)returned, ["instructions"] = total,
                 ["machine_instructions"] = machineInstructions, ["machine_entries"] = machineEntries,
                 ["machine_calls"] = machineCalls, ["machine_returns"] = machineReturns,
+                ["machine_inline_calls"] = machineInlineCalls,
+                ["machine_allocations_ready"] = machineAllocationsReady,
+                ["machine_allocations_no_heap"] = machineAllocationsNoHeap,
+                ["machine_allocations_collection"] = machineAllocationsCollection,
+                ["machine_allocations_failed"] = machineAllocationsFailed,
+                ["machine_allocations_inline"] = machineAllocationsInline,
                 ["stack_frames"] = (ulong)entered, ["stack_frame_bytes"] = (ulong)function.FrameBytes * (ulong)entered,
                 ["stack_segment_allocations"] = (ulong)segmentAllocations, ["stack_segment_reentries"] = (ulong)segmentReentries,
                 ["stack_segment_native_bytes"] = (ulong)reserved, ["stack_segment_replaced_bytes"] = (ulong)released,
@@ -333,9 +471,21 @@ public sealed partial class RuntimeProfile
                 ["text_unicode_case"] = (ulong)textUnicodeCase,
                 ["text_range_yields"] = (ulong)textRangeYields, ["text_range_exhaustions"] = (ulong)textRangeExhaustions,
                 ["text_range_code_units"] = (ulong)textRangeCodeUnits,
+                ["path_component_projections"] = pathComponents, ["path_component_input_units"] = pathComponentInputs,
+                ["path_component_output_units"] = pathComponentOutputs, ["path_component_native_spellings"] = pathNativeComponents,
+                ["path_lexical_predicates"] = pathPredicates, ["path_predicate_true"] = pathPredicateTrue,
+                ["path_predicate_input_units"] = pathPredicateInputs,
+                ["path_host_lexical_operations"] = pathHostLexical,
+                ["path_published_texts"] = pathPublishedTexts, ["path_published_units"] = pathPublishedUnits,
+                ["path_reused_texts"] = pathReusedTexts,
                 ["text_number_parse_short_integer"] = numberParseShortInteger,
                 ["text_number_parse_general"] = numberParseGeneral,
                 ["text_number_parse_invalid"] = numberParseInvalid,
+                ["future_demands_ready"] = futureDemandReady,
+                ["future_demands_resolved"] = futureDemandResolve,
+                ["future_lift_nodes"] = futureLiftNodes,
+                ["future_lift_dependencies"] = futureLiftEdges,
+                ["future_lift_raw_results"] = futureLiftRaw,
                 ["range_packs"] = rangePacks, ["range_packed_words"] = rangePackedWords, ["range_packed_bytes"] = rangePackedBytes,
                 ["range_buffer_growths"] = rangeBufferGrowths, ["range_buffer_copied_items"] = rangeBufferCopied,
                 ["range_buffer_peak_capacity"] = rangeBufferCapacity,
@@ -344,10 +494,22 @@ public sealed partial class RuntimeProfile
                 ["gc_root_objects"] = (ulong)rootObjects,
                 ["gc_reclaimed_objects"] = (ulong)reclaimedObjects, ["gc_reclaimed_bytes"] = (ulong)reclaimedBytes,
                 ["gc_released_bytes"] = (ulong)releasedBytes, ["gc_traced_edges"] = (ulong)tracedEdges,
+                ["gc_input_results_released"] = (ulong)inputResultsReleased,
+                ["gc_leaf_marks"] = (ulong)leafMarks, ["gc_queued_marks"] = (ulong)queuedMarks,
+                ["gc_trace_kind_classifications"] = (ulong)traceKindClassifications,
+                ["gc_array_trace_objects"] = (ulong)arrayTraceObjects, ["gc_list_trace_objects"] = (ulong)listTraceObjects,
+                ["gc_trace_kind_reuses"] = (ulong)(leafMarks + queuedMarks - traceKindClassifications),
                 ["gc_borrow_candidates"] = (ulong)borrowCandidates, ["gc_borrow_matches"] = (ulong)borrowMatches,
                 ["gc_borrow_cache_hits"] = (ulong)borrowCacheHits,
                 ["gc_borrow_adjacent_hits"] = (ulong)borrowAdjacentHits,
+                ["gc_borrow_adjacent_leaf_hits"] = (ulong)borrowAdjacentLeafHits,
+                ["gc_borrow_mark_skips"] = (ulong)borrowMarkSkips,
                 ["gc_borrow_owner_lookups"] = (ulong)(borrowCandidates - borrowCacheHits),
+                ["gc_borrow_owner_cache_probes"] = (ulong)borrowOwnerProbes,
+                ["gc_borrow_owner_cache_hits"] = (ulong)borrowOwnerHits,
+                ["gc_borrow_owner_cache_evictions"] = (ulong)borrowOwnerEvictions,
+                ["gc_borrow_owner_binary_searches"] = (ulong)borrowOwnerSearches,
+                ["gc_borrow_owner_cache_capacity"] = (ulong)borrowOwnerCapacity,
                 ["gc_indexed_objects"] = (ulong)indexedObjects,
                 ["gc_workspace_peak_bytes"] = (ulong)workspacePeak, ["gc_live_peak_bytes"] = (ulong)liveBytesPeak
             }));
@@ -377,6 +539,7 @@ public sealed partial class RuntimeProfile
                     HpirService.PathSelection => "path.selection.capture",
                     HpirService.LiveTransferSelection => "transfer.live_selection",
                     HpirService.LivePathBatch => "transfer.live_path_batch",
+                    HpirService.LivePathSnapshotTransfer => "transfer.path_snapshot",
                     HpirService.TextRangeSource => HpirTextRangeImports.DecodeSource(import.Binding).Source == HpirTextRangeSource.Stdin
                         ? "io.stdin_lines" : "io.read_lines",
                     HpirService.RangeTransform => "ranges.transform.capture",
@@ -420,6 +583,7 @@ public sealed partial class RuntimeProfile
                     HpirService.DemandText => "future.text.demand",
                     HpirService.TextIsNull => "future.text.is_null",
                     HpirService.TextParseNumber => "future.text.parse_number",
+                    HpirService.TextParseBool => "future.text.parse_bool",
                     HpirService.ProcessStart => "process.start",
                     HpirService.ProcessSpawn => "process.spawn",
                     HpirService.ProcessControl => HpirProcessLibraryImports.Name((HpirProcessControl)import.Binding),
@@ -435,7 +599,7 @@ public sealed partial class RuntimeProfile
                 };
                 if (import.Service is HpirService.AllocateObject or HpirService.AllocateSessionScope or HpirService.FormatF64)
                     site["allocation.layout"] = Number(import.Binding);
-                samples.Add(new("vm.native", site, new() { ["calls"] = counts.Calls, ["machine_inline_calls"] = counts.Inline }));
+                samples.Add(new("vm.native", site, new() { ["calls"] = counts.Calls, ["machine_inline_calls"] = counts.Inline, ["native_inline_bump_allocations"] = counts.Bump }));
             }
 
             Dictionary<string, string> Site(int site, string opcode) => WithSource(new(attributes)

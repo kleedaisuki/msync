@@ -53,7 +53,7 @@ public sealed partial class LlvmFunction : LlvmGlobalObject
     {
         blockView = blocks.AsReadOnly();
         if (!Context.ShouldDiscardValueNames)
-            ValueSymbolTable = new LlvmValueSymbolTable(Context.NonGlobalValueMaxNameSize);
+            ValueSymbolTable = new LlvmValueSymbolTable(Context, Context.NonGlobalValueMaxNameSize);
         parent?.InsertFunction(this);
         UpdateAfterNameChange();
     }

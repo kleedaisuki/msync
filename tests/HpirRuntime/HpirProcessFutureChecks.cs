@@ -10,17 +10,31 @@ internal static class HpirProcessFutureChecks
     internal static void Run()
     {
         if (OperatingSystem.IsWindows()) return;
+        Check(native: false);
+        if (HpirMachineImage.IsSupported) Check(native: true);
+        if (HpirLlvmJit.IsSupported) Check(native: true, useLlvm: true);
+        Console.WriteLine("HPIR released process: saved image, typed Number/Bool, aliased projection, deferred identities and one child passed.");
+    }
+
+    private static void Check(bool native, bool useLlvm = false)
+    {
         string root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "Directory.Build.props")))
             root = Directory.GetParent(root)?.FullName ?? throw new InvalidOperationException("Cannot find the repository root.");
         string directory = Path.Combine(root, ".temp", "hpir", "future-process", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var output = new QueuedWriter();
+        var profile = new RuntimeProfile(instructionSites: true);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        var options = new ExecutionOptions(WorkingDirectory: directory, Output: output);
-        Task<ulong> run = Task.Run(() => HpirExecutor.Run(SavedImage(), options, stop.Token));
+        var options = new ExecutionOptions(WorkingDirectory: directory, Output: output) { Profile = profile };
+        HpirProgram program = SavedImage();
+        using var machine = native ? HpirMachineImage.Compile(program, observe: true, useLlvm: useLlvm) : null;
+        Task<ulong> run = Task.Run(() => machine is null ? HpirExecutor.Run(program, options, stop.Token)
+            : HpirExecutor.RunMachineCandidate(machine, options, stop.Token));
         try
         {
+            Task.WhenAny(output.Queued.Task, run).WaitAsync(stop.Token).GetAwaiter().GetResult();
+            if (run.IsCompleted) _ = run.GetAwaiter().GetResult();
             output.Queued.Task.WaitAsync(stop.Token).GetAwaiter().GetResult();
             string started = Path.Combine(directory, "started");
             while (!File.Exists(started))
@@ -33,6 +47,10 @@ internal static class HpirProcessFutureChecks
             Require(run.WaitAsync(stop.Token).GetAwaiter().GetResult() == Bits(8),
                 "A reloaded HPIR uses the same released child for both typed projections and returns the expected Number.");
             Require(File.ReadAllText(started) == "one\n", "Both projections share one actual host launch.");
+            long inline = profile.Drain().Where(row => row.Name == "vm.native"
+                && row.Attributes["native.name"] is "process.exit_code" or "process.success")
+                .Sum(row => (long)row.Metrics["machine_inline_calls"]);
+            Require(inline == (machine is not null ? 2 : 0), "Typed projections preserve exact successful machine calls.");
         }
         finally
         {
@@ -42,7 +60,6 @@ internal static class HpirProcessFutureChecks
                 catch (OperationCanceledException) { }
             Directory.Delete(directory, true);
         }
-        Console.WriteLine("HPIR released process: saved image, typed Number/Bool, deferred identities and one child passed.");
     }
 
     private static HpirProgram SavedImage()
@@ -51,22 +68,25 @@ internal static class HpirProcessFutureChecks
         HpirProgram image = new([
             new("entry", 104 + HpirPathImports.PathBytes, U64, [],
             [
+                new(ConstU64, 104 + HpirPathImports.Endpoint), new(ConstU64, 104 + HpirPathImports.Directory),
+                new(ConstU64, 104 + HpirPathImports.Home), new(ConstU64, 104 + HpirPathImports.Spelling),
+                new(ConstU64, 104 + HpirPathImports.EndpointAddress),
                 new(AddressOfStatic, 104 + HpirPathImports.Raw, Immediate: 0),
                 new(AddressOfStatic, 8, Immediate: 1), new(AddressOfStatic, 16, Immediate: 2), new(AddressOf, 0, 104),
-                new(Call, 24, 0), new(Call, 32, 1), new(Call, 40, 2),
+                new(Call, 24, 0), new(Call, 32, 1), new(Call, 24, 2),
                 new(ConstU64, 48, Immediate: (long)Bits(1)), new(Call, 56, 3), new(Call, 64, 3),
                 new(CopyU64, 72, 56), new(EqU64, 80, 56, 64), new(EqU64, 81, 56, 72),
                 new(ConstU8, 82, Immediate: 1), new(XorU8, 80, 80, 82), new(AndU8, 80, 80, 81),
-                new(Branch, D: 23, A: 80, B: 17),
+                new(Branch, D: 28, A: 80, B: 22),
                 new(AddressOfStatic, 88, Immediate: 3), new(Call, -1, 4),
-                new(Call, 81, 5), new(Branch, D: 21, A: 81, B: 23),
+                new(Call, 81, 5), new(Branch, D: 26, A: 81, B: 28),
                 new(Call, 96, 6), new(Return, A: 96), new(Call, -1, 7)
             ], [new(~0, [0, 8, 16]), new(~1, [24]), new(~2, [24]), new(~3, [32, 48]),
-                new(~4, [88]), new(~5, [40]), new(~6, [56]), new(~7, [])],
-                [new(4, new("released-process.msync", 2, 12))])
+                new(~4, [88]), new(~5, [24]), new(~6, [56]), new(~7, [])],
+                [new(9, new("released-process.msync", 2, 12))])
             {
-                Safepoints = [new(4, []), new(5, [24]), new(6, [24, 32]),
-                    new(8, [32, 40]), new(9, [32, 40, 56]), new(19, [40, 56]), new(21, [56])]
+                Safepoints = [new(9, []), new(10, [24]), new(11, [24, 32]),
+                    new(13, [24, 32]), new(14, [24, 32, 56]), new(24, [24, 56]), new(26, [56])]
             }
         ], 0)
         {

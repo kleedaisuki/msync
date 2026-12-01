@@ -49,6 +49,13 @@ public sealed class CompilationTrace(Action<CompilationObservation> report, bool
         (measurement.Metrics ??= [])[name] = checked((ulong)value);
     }
 
+    public void AddMetric(string name, long value = 1)
+    {
+        if (current is not { } measurement) return;
+        var metrics = measurement.Metrics ??= [];
+        metrics[name] = checked(metrics.GetValueOrDefault(name) + (ulong)value);
+    }
+
     public void Run<TState>(string name, TState state, Action<TState> action,
         IReadOnlyDictionary<string, string>? attributes = null) =>
         MeasureDetailed(name, (state, action), static item => { item.action(item.state); return 0; }, attributes: attributes);

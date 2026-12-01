@@ -1,3 +1,4 @@
+using Msync.Core;
 using Msync.Core.Llvm;
 using Msync.Optimization.Llvm;
 
@@ -6,9 +7,32 @@ internal static class InstCombineControllerProperties
     internal static int Run()
     {
         WorklistOrder();
+        UserUseChainOrder();
+        SingleUserSink();
         CanonicalVisitAndAbi();
         DefUsePropagation();
-        return 7;
+        return 12;
+    }
+    private static void UserUseChainOrder()
+    {
+        var (module, function, block) = CreateFunction("use-chain");
+        var integer = (LlvmIntegerType)function.ReturnType;
+        var source = new LlvmBinaryOperator(LlvmOpcode.Add, function.Arguments[0], LlvmConstantInt.Get(integer, 1));
+        var twice = new LlvmBinaryOperator(LlvmOpcode.Add, source, source);
+        var once = new LlvmBinaryOperator(LlvmOpcode.Sub, source, function.Arguments[0]);
+        block.Append(source); block.Append(twice); block.Append(once);
+        block.Append(new LlvmReturnInstruction(module.Context, once));
+        LlvmInstruction[] expected = source.Users.Cast<LlvmInstruction>().Distinct().Reverse().ToArray();
+        Dictionary<string, ulong> metrics = [];
+        var worklist = new LlvmInstructionWorklist(metrics);
+        worklist.PushUsersToWorkList(source);
+        foreach (LlvmInstruction instruction in expected)
+            Program.Require(worklist.RemoveOne() == instruction,
+                "Intrusive use traversal must preserve encounter order and per-instruction queue uniqueness, including repeated operands.");
+        Program.Require(worklist.IsEmpty && metrics.GetValueOrDefault("worklist.users.use-chain.visited") == 3 &&
+            metrics.GetValueOrDefault("worklist.push.duplicate") == 1,
+            "User traversal must retain every use, deduplicate queued users, and report actual use work.");
+        worklist.Zap();
     }
     private static void WorklistOrder()
     {
@@ -35,11 +59,38 @@ internal static class InstCombineControllerProperties
         var returned = new LlvmReturnInstruction(function.Context, add);
         returned.GetOperandUse(0).LogicalType = 17;
         block.Append(returned);
-        Program.Require(Combine(function), "The actual add visitor must canonicalize a variable x+x, not just fold constants.");
+        List<CompilationObservation> observations = [];
+        Program.Require(Combine(function, new(observations.Add, true)), "The actual add visitor must canonicalize a variable x+x, not just fold constants.");
         Program.Require(returned.GetOperand(0) is LlvmBinaryOperator { Opcode: LlvmOpcode.Shl, Right: LlvmConstantInt { IsOne: true } } shift &&
             shift.Left == function.Arguments[0], "The source add canonicalization must produce the real shift instruction.");
         Program.Require(returned.GetOperand(0)!.LogicalType == 17 && returned.GetOperandUse(0).LogicalType == 17 && add.Parent is null,
             "A detached replacement preserves the producer's unset logical ABI view and existing use annotation while erasing the original.");
+        Program.Require(observations.Single(row => row.Name == "optimizer.pass.llvm-instcombine").Metrics!
+            .GetValueOrDefault("rewrites.erased-operands.snapshotted") == 2,
+            "Erasure must snapshot and report both original operand occurrences before decrement notification.");
+    }
+    private static void SingleUserSink()
+    {
+        var (module, function, entry) = CreateFunction("single-user-sink");
+        var integer = (LlvmIntegerType)function.ReturnType;
+        var whenTrue = new LlvmBasicBlock(module.Context, "true", function);
+        var whenFalse = new LlvmBasicBlock(module.Context, "false", function);
+        var condition = new LlvmICmpInstruction(LlvmCmpPredicate.ICmpUlt,
+            function.Arguments[0], LlvmConstantInt.Get(integer, 100));
+        var source = new LlvmBinaryOperator(LlvmOpcode.Add, function.Arguments[0], LlvmConstantInt.Get(integer, 3));
+        entry.Append(source); entry.Append(condition);
+        entry.Append(new LlvmCondBrInstruction(condition, whenTrue, whenFalse));
+        whenTrue.Append(new LlvmReturnInstruction(module.Context, source));
+        whenFalse.Append(new LlvmReturnInstruction(module.Context, function.Arguments[0]));
+        List<CompilationObservation> observations = [];
+        Program.Require(Combine(function, new(observations.Add, true)) && source.Parent == whenTrue,
+            "Direct use-chain destination selection must retain actual single-successor sinking.");
+        var metrics = observations.Single(row => row.Name == "optimizer.pass.llvm-instcombine").Metrics!;
+        Program.Require(metrics.GetValueOrDefault("run.instructions-sunk") == 1 &&
+            metrics.GetValueOrDefault("sink.operands.requeued") == 2 &&
+            metrics.GetValueOrDefault("sink.use-chain.walks") != 0 &&
+            metrics.GetValueOrDefault("prepare.operands.scanned") != 0,
+            "Detailed driver telemetry must retain sinking and report actual use-chain/operand traversal.");
     }
     private static void DefUsePropagation()
     {
@@ -54,12 +105,12 @@ internal static class InstCombineControllerProperties
         Program.Require(returned.GetOperand(0) is LlvmConstantInt { IsOne: true } &&
             !block.Instructions.OfType<LlvmBinaryOperator>().Any(), "The source visitor/decrement/worklist cleanup must eliminate the complete arithmetic chain.");
     }
-    private static bool Combine(LlvmFunction function)
+    private static bool Combine(LlvmFunction function, CompilationTrace? trace = null)
     {
         var tree = new LlvmDominatorTree(function);
         using var assumptions = new LlvmAssumptionCache(function);
         return LlvmInstCombine.Run(function, new LlvmAAResults(function, tree: tree), assumptions,
-            new LlvmTargetLibraryInfo(function.Parent!), new LlvmTargetTransformInfo(function.Parent!.DataLayout), tree);
+            new LlvmTargetLibraryInfo(function.Parent!), new LlvmTargetTransformInfo(function.Parent!.DataLayout), tree, trace: trace);
     }
     private static (LlvmModule Module, LlvmFunction Function, LlvmBasicBlock Block) CreateFunction(string name)
     {

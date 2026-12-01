@@ -16,7 +16,108 @@ internal static unsafe class HpirHeapChecks
         CheckGraph(heap);
         CheckPressure(heap);
         CheckBorrowCache();
+        CheckBorrowOwnerCache();
+        CheckLeafMarks();
+        CheckOffsetBackends();
+        CheckAdjacentRetention();
         Console.WriteLine("HPIR guest heap: exact/transitive and borrowed roots, coalesced reuse, slab pressure and release passed.");
+    }
+
+    private static void CheckAdjacentRetention()
+    {
+        using var heap = new HpirHeap([new(16, 8, []), new(16, 8, [0])]);
+        nint* values = stackalloc nint[10];
+        for (int i = 0; i < 10; ++i) values[i] = heap.Allocate(0).Address;
+        for (int i = 0; i < 10; ++i) Require(heap.MarkBorrow(values[i] + 8), "unknown adjacent leaves retain identity");
+        Require(heap.Collect().BorrowAdjacentLeafHits == 0, "first retention learns leaf kind on the ordinary path");
+        Require(heap.Mark(values[3]), "one adjacent owner is already exactly marked");
+        for (int i = 0; i < 10; ++i) Require(heap.MarkBorrow(values[i] + 8) == (i != 3), "known leaves preserve new-mark truth values");
+        Require(!heap.MarkBorrow(values[9] + 16), "one-past keeps the already marked owner");
+        HpirHeap.Sweep live = heap.Collect();
+        Require(live.LiveObjects == 10 && live.BorrowCandidates == 11 && live.BorrowMatches == 11
+            && live.BorrowAdjacentHits == 9 && live.BorrowAdjacentLeafHits == 9, "actual known-leaf retains preserve complete borrow accounting");
+        heap.Collect();
+        nint leaf = heap.Allocate(0).Address, node = heap.Allocate(1).Address;
+        *(nint*)node = leaf;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            Require(heap.MarkBorrow(leaf + 8) && heap.MarkBorrow(node + 8), "mixed adjacent leaf and pointer owners retain identity");
+            HpirHeap.Sweep pointer = heap.Collect();
+            Require(pointer.LiveObjects == 2 && pointer.QueuedMarks == 1 && pointer.LeafMarks == 1
+                && pointer.BorrowAdjacentHits == 1 && pointer.BorrowAdjacentLeafHits == 0, "pointer kind still enters the ordinary mark queue after address reuse");
+        }
+    }
+
+    private static void CheckOffsetBackends()
+    {
+        foreach (bool arrays in new[] { true, false })
+        {
+            IReadOnlyList<int> empty = arrays ? Array.Empty<int>() : new List<int>();
+            IReadOnlyList<int> exact = arrays ? new[] { 0 } : new List<int> { 0 };
+            IReadOnlyList<int> borrowed = arrays ? new[] { 1 } : new List<int> { 1 };
+            using var heap = new HpirHeap([new HpirLayout(16, 8, empty) { BorrowOffsets = empty },
+                new HpirLayout(16, 8, exact) { BorrowOffsets = empty },
+                new HpirLayout(9, 8, empty) { BorrowOffsets = borrowed }]);
+            nint leaf = heap.Allocate(0).Address, root = heap.Allocate(1).Address, carrier = heap.Allocate(2).Address;
+            *(nint*)root = carrier;
+            Unsafe.WriteUnaligned((void*)(carrier + 1), leaf + 8);
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                heap.Mark(root);
+                HpirHeap.Sweep live = heap.Collect();
+                Require(live.LiveObjects == 3 && live.LeafMarks == 1 && live.TracedEdges == 2
+                    && live.TraceKindClassifications == (pass == 0 ? 3 : 0), "array/list offsets preserve exact and unaligned borrowed edges");
+                Require(live.ArrayTraceObjects == (arrays ? 2 : 0) && live.ListTraceObjects == (arrays ? 0 : 2),
+                    "trace counters identify the actual offset representation without copying its lists");
+            }
+        }
+    }
+
+    private static void CheckLeafMarks()
+    {
+        using var heap = new HpirHeap([new(16, 8, []), new(16, 8, [0]),
+            new HpirLayout(9, 8, []) { BorrowOffsets = [1] }]);
+        nint first = heap.Allocate(0).Address, second = heap.Allocate(0).Address;
+        nint root = heap.Allocate(1).Address, carrier = heap.Allocate(2).Address;
+        *(nint*)root = carrier;
+        Unsafe.WriteUnaligned((void*)(carrier + 1), first + 8);
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            Require(heap.Mark(root) && heap.MarkBorrow(second + 1) && !heap.MarkBorrow(second + 2),
+                "exact graph and borrowed scalar roots keep marked identity across sweeps");
+            HpirHeap.Sweep live = heap.Collect();
+            Require(live.LiveObjects == 4 && live.TracedEdges == 2 && live.LeafMarks == 2 && live.QueuedMarks == 2
+                && live.TraceKindClassifications == (pass == 0 ? 4 : 0),
+                "only edge-bearing objects enter the work queue, including after live sweep");
+        }
+        Require(heap.Collect().ReclaimedObjects == 4, "leaf classification is not a root");
+        root = heap.Allocate(1).Address;
+        nint child = heap.Allocate(0).Address;
+        Require(root == first, "pointer object reuses former scalar storage");
+        *(nint*)root = child;
+        heap.Mark(root);
+        HpirHeap.Sweep pointer = heap.Collect();
+        Require(pointer.LiveObjects == 2 && pointer.QueuedMarks == 1 && pointer.LeafMarks == 1 && pointer.TraceKindClassifications == 2,
+            "pointer reuse overwrites the former no-trace classification");
+        heap.Collect();
+        nint scalar = heap.Allocate(0).Address;
+        Require(scalar == first && heap.Mark(scalar), "scalar reuses former pointer storage");
+        HpirHeap.Sweep leaf = heap.Collect();
+        Require(leaf.LiveObjects == 1 && leaf.LeafMarks == 1 && leaf.QueuedMarks == 0,
+            "scalar reuse restores queue-free marking");
+        heap.AdoptSessionLayouts([new(16, 8, []), new(16, 8, [0]),
+            new HpirLayout(9, 8, []) { BorrowOffsets = [1] }, new(24, 8, [0])], null!);
+        root = heap.Allocate(3).Address;
+        *(nint*)root = scalar;
+        heap.Mark(root);
+        HpirHeap.Sweep appended = heap.Collect();
+        Require(appended.LiveObjects == 2 && appended.LeafMarks == 1 && appended.QueuedMarks == 1,
+            "session-appended layouts use current authoritative edge classification");
+        nint empty = heap.Allocate(1, 0).Address;
+        heap.Mark(empty);
+        HpirHeap.Sweep zero = heap.Collect();
+        Require(zero.LiveObjects == 1 && zero.LeafMarks == 1 && zero.QueuedMarks == 0 && zero.TracedEdges == 0,
+            "zero-element pointer buffers contain no edges to queue");
     }
 
     private static void CheckBorrowCache()
@@ -31,7 +132,8 @@ internal static unsafe class HpirHeapChecks
         Require(heap.MarkBorrow(second + 8), "another object retains its distinct identity");
         HpirHeap.Sweep live = heap.Collect();
         Require(live.LiveObjects == 2 && live.BorrowCandidates == 5 && live.BorrowMatches == 4
-            && live.BorrowCacheHits == 3 && live.BorrowAdjacentHits == 1 && *(long*)(first + 8) == 42,
+            && live.BorrowCacheHits == 3 && live.BorrowAdjacentHits == 1 && live.BorrowMarkSkips == 2
+            && *(long*)(first + 8) == 42,
             "successful cache hits preserve borrow accounting and payloads");
         Require(heap.Collect().ReclaimedObjects == 2 && !heap.MarkBorrow(first + 1),
             "cache does not retain an object or survive reclamation");
@@ -39,6 +141,35 @@ internal static unsafe class HpirHeapChecks
         Require(reused == first && heap.MarkBorrow(reused + 8) && !heap.MarkBorrow(reused + 16),
             "address reuse resolves the new object after cache reset");
         Require(heap.Collect().BorrowCacheHits == 1, "cache accounting resets each collection");
+    }
+
+    private static void CheckBorrowOwnerCache()
+    {
+        using var heap = new HpirHeap([new(17, 8, [])]);
+        Span<nint> values = stackalloc nint[40];
+        for (int i = 0; i < values.Length; ++i) values[i] = heap.Allocate(0).Address;
+        nint first = values[0], distant = values[6];
+        *(long*)first = 73;
+        Require(heap.MarkBorrow(first + 1) && heap.MarkBorrow(distant + 1), "resolve nonadjacent owners");
+        for (int i = 0; i < 16; ++i)
+        {
+            Require(!heap.MarkBorrow(first + 1) && !heap.MarkBorrow(distant + 1),
+                "table hits identify the already marked nonadjacent objects");
+        }
+        Require(!heap.MarkBorrow(first + 33), "cached intervals exclude a neighboring block header");
+        HpirHeap.Sweep live = heap.Collect();
+        Require(live.LiveObjects == 2 && live.ReclaimedObjects == 38 && *(long*)first == 73,
+            "owner cache keeps only the resolved objects alive");
+        Require(live.BorrowOwnerHits == 32 && live.BorrowOwnerSearches == 3
+            && live.BorrowOwnerProbes == 35 && live.BorrowOwnerCapacity == 32 && live.BorrowMarkSkips == 32,
+            "actual cache probes, hits, and binary searches are recorded");
+        Require(heap.Collect().ReclaimedObjects == 2 && !heap.MarkBorrow(first + 1),
+            "range cache is not a root and resets before slab/address reuse");
+        nint reused = heap.Allocate(0).Address;
+        Require(reused == first && heap.MarkBorrow(reused + 1), "reused storage has its current owner");
+        HpirHeap.Sweep again = heap.Collect();
+        Require(again.LiveObjects == 1 && again.BorrowOwnerHits == 0 && again.BorrowOwnerSearches == 1,
+            "owner lookup does not inherit cache entries or counters across collections");
     }
 
     private static void CheckGraph(HpirHeap heap)
@@ -99,7 +230,8 @@ internal static unsafe class HpirHeapChecks
         Require(!heap.MarkBorrow((nint)(&onlyStack)), "stack-only borrow misses, even under heap pressure");
 
         HpirHeap.Sweep sweep = heap.Collect();
-        Require(sweep.LiveObjects == 127 && sweep.ReclaimedObjects == 9_000 - 127 && sweep.IndexedObjects == 0,
+        Require(sweep.LiveObjects == 127 && sweep.ReclaimedObjects == 9_000 - 127 && sweep.IndexedObjects == 0
+            && sweep.BorrowOwnerProbes == 0 && sweep.BorrowOwnerSearches == 0,
             "stack-only collection does not build object bounds");
         Require(!heap.WantsCollection, "collection budget reset");
         for (int i = 0; i < 127; i++) Require(*(int*)roots[i] == i + 1000, "root identity across slabs");

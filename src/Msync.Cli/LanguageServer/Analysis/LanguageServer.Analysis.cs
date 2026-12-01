@@ -129,7 +129,8 @@ internal sealed partial class LanguageServer
                 BeginCompletion(id, parameters, completionDocument);
                 return false;
             }
-            if (id is not null) Reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = Handle(method, parameters) });
+            if (id is not null) Reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id,
+                ["result"] = Handle(method, parameters, observation?.RequestParent(id)) });
             else if (!shuttingDown) Notify(method, parameters, notice?.Id);
             notice?.Complete();
         }
@@ -314,7 +315,7 @@ internal sealed partial class LanguageServer
                 continue;
             }
             bool current = document?.Generation == request.Generation;
-            JsonNode? result = current ? Handle(request.Method, request.Parameters) : null;
+            JsonNode? result = current ? Handle(request.Method, request.Parameters, observation?.RequestParent(request.Id)) : null;
             Reply(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = request.Id, ["result"] = result }, current ? null : "superseded");
         }
     }

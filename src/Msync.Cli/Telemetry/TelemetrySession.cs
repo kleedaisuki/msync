@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 using Msync.Compiler;
@@ -61,6 +62,7 @@ internal sealed class TelemetrySession : IDisposable
         }
         sink = sqlite ? new SqliteTelemetrySink(destination, traceId, startedUnix, policy) : new JsonTelemetrySink(destination);
         worker = Task.Run(WriteAsync);
+        RecordNativeStartup();
     }
 
     public static TelemetrySession? TryOpen(Configuration configuration, string command, string? source = null,
@@ -98,6 +100,62 @@ internal sealed class TelemetrySession : IDisposable
     }
 
     public void SetAttribute(string key, string value) => attributes[key] = value;
+
+    private void RecordNativeStartup()
+    {
+#if MSYNC_NATIVE_STARTUP
+        if (Level < TelemetryLevel.Phases || RuntimeFeature.IsDynamicCodeSupported) return;
+        NativeStartup.Read(out NativeStartup.Receipt native);
+        if (native.ImageBytes == 0) return;
+
+        const string layout = "predecoded-relative-bitmap.v1";
+        long published = Timestamp();
+        attributes["startup.native.layout"] = layout;
+        if (native.RelocationLanes != 0)
+        {
+            const string strategy = "fused-avx2";
+            attributes["startup.native.strategy"] = strategy;
+            Record(new("event", traceId, RootId, null, "startup.native.materialize", null, null, published, "ok", "complete",
+                new() { ["layout"] = layout, ["strategy"] = strategy },
+                new() { ["image.bytes"] = native.ImageBytes, ["stream.commands_offline"] = native.StreamCommands,
+                    ["bitmap.words"] = native.BitmapWords, ["pointer.sites"] = native.PointerSites,
+                    ["relocation.lanes"] = native.RelocationLanes, ["duration_ns"] = native.MaterializeNs }, []));
+            return;
+        }
+        attributes["startup.native.strategy"] = "scalar";
+        Record(new("event", traceId, RootId, null, "startup.native.copy", null, null, published, "ok", "complete",
+            new() { ["layout"] = layout },
+            new() { ["image.bytes"] = native.ImageBytes, ["stream.commands_offline"] = native.StreamCommands,
+                ["duration_ns"] = native.CopyNs }, []));
+        Record(new("event", traceId, RootId, null, "startup.native.rebase", null, null, published, "ok", "complete",
+            new() { ["layout"] = layout },
+            new() { ["bitmap.words"] = native.BitmapWords, ["pointer.sites"] = native.PointerSites,
+                ["duration_ns"] = native.RebaseNs }, []));
+#endif
+    }
+
+#if MSYNC_NATIVE_STARTUP
+    internal void RecordNativeStartupRelease(NativeStartup.ReleaseReceipt receipt)
+    {
+        var attributes = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["startup.host"] = command,
+            ["memory.advice"] = "MADV_DONTNEED",
+            ["memory.outcome"] = receipt.Error != 0 ? "failed" : receipt.PageBytes == 0 ? "no_full_pages" : "advised"
+        };
+        var metrics = new Dictionary<string, ulong>(StringComparer.Ordinal)
+        {
+            ["image.page_bytes"] = receipt.PageBytes,
+            ["image.advised_bytes"] = receipt.Error == 0 ? receipt.PageBytes : 0,
+            ["duration_ns"] = receipt.DurationNs
+        };
+        TelemetryCause[] causes = receipt.Error == 0 ? []
+            : [new(new System.ComponentModel.Win32Exception(receipt.Error).Message, "madvise(MADV_DONTNEED)", receipt.Error)];
+        Record(new("event", traceId, RootId, null, "startup.native.release", null, null, Timestamp(),
+            receipt.Error == 0 ? "ok" : "error", "complete", attributes, metrics, causes));
+    }
+#endif
+
     public void RecordStartup(long entered, long configurationStarted, long exporterStarted)
     {
         rootMetrics["startup.arguments_ns"] = Nanoseconds(entered, configurationStarted);

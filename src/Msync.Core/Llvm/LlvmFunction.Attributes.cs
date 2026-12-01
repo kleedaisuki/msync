@@ -38,8 +38,11 @@ public sealed partial class LlvmFunction
     }
     public void AddParamAttr(int index, LlvmAttributeKind attribute) => SetParamAttributes(index, GetParamAttributes(index).Add(attribute));
     public void RemoveParamAttr(int index, LlvmAttributeKind attribute) => SetParamAttributes(index, GetParamAttributes(index).Remove(attribute));
-    public bool ParamHasAttr(int index, LlvmAttributeKind attribute) => GetParamAttributes(index).Has(attribute) ||
+    public bool ParamHasAttr(int index, LlvmAttributeKind attribute) =>
+        LlvmParameterAttributes.Has(parameterAttributes, index, attribute, Context.NameTrace) ||
         attribute == LlvmAttributeKind.NoUndef && IntrinsicDescriptor?.IsNoUndefArgument(index) == true;
+    internal int FindReturnedArgument(int count) =>
+        LlvmParameterAttributes.FirstReturned(parameterAttributes, count, Context.NameTrace);
     public bool HasRetAttr(LlvmAttributeKind attribute) => ReturnAttributes.Has(attribute);
     public LlvmCaptureInfo GetParamCaptureInfo(int index) => GetParamAttributes(index).CaptureInfo ?? LlvmCaptureInfo.All();
     public ulong GetRetDereferenceableBytes() => ReturnAttributes.DereferenceableBytes ?? 0;

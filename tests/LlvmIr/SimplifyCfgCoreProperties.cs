@@ -1,3 +1,4 @@
+using Msync.Core;
 using Msync.Core.Llvm;
 using Msync.Optimization.Llvm;
 
@@ -66,6 +67,40 @@ internal static class SimplifyCfgCoreProperties
             Program.Require(entry.Instructions.Count == 1 && entry.FirstInstruction is LlvmUnreachableInstruction,
                 "Unreachable suffix deletion must remove the actual store.");
         }
-        return 8;
+        return 8 + SinkScratch();
+    }
+
+    private static int SinkScratch()
+    {
+        foreach (bool unconditional in new[] { false, true })
+        {
+            LlvmContext context = new();
+            LlvmModule module = new("sink-scratch", context);
+            var integer = LlvmType.GetInt64Ty(context);
+            var function = LlvmFunction.Create(LlvmFunctionType.Get(integer, [LlvmType.GetInt1Ty(context)]),
+                LlvmLinkage.InternalLinkage, "sink-scratch", module);
+            var entry = new LlvmBasicBlock(context, "entry", function);
+            var left = new LlvmBasicBlock(context, "left", function);
+            var join = new LlvmBasicBlock(context, "join", function);
+            var branch = new LlvmCondBrInstruction(function.Arguments[0], left, join);
+            entry.Append(branch);
+            left.Append(unconditional ? new LlvmUncondBrInstruction(join)
+                : new LlvmReturnInstruction(context, LlvmConstantInt.Get(integer, 0)));
+            var result = new LlvmReturnInstruction(context, LlvmConstantInt.Get(integer, 1));
+            join.Append(result);
+            List<CompilationObservation> observations = [];
+            var trace = new CompilationTrace(observations.Add, includeOptimizerPasses: true);
+            bool changed = LlvmSimplifyCfg.SimplifyCFG(join, new(module.DataLayout),
+                options: new() { SinkCommonInsts = true, SpeculateBlocks = false }, trace: trace);
+            Program.Require(!changed && ReferenceEquals(join.FirstInstruction, result)
+                && branch.GetSuccessor(0) == left && branch.GetSuccessor(1) == join,
+                "Common sinking with fewer than two unconditional predecessors must leave the graph unchanged.");
+            var observation = observations.Single(item => item.Name == "optimizer.llvm-simplifycfg.sink-common-code");
+            Program.Require(observation.Metrics is { } metrics && metrics.GetValueOrDefault("sink.scratch.deferred") == 1
+                && metrics.GetValueOrDefault("sink.scratch.created") == 0
+                && metrics.GetValueOrDefault("sink.unconditional_predecessors") == (unconditional ? 1UL : 0),
+                "Rejected common sinking must retain exact predecessor and scratch-demand telemetry.");
+        }
+        return 4;
     }
 }

@@ -9,17 +9,32 @@ internal sealed partial class HpirMachineImage
     {
         internal int InlineServiceSites { get; private set; }
 
-        private bool InlineService(int pc, HpirImport import, IReadOnlyList<int> arguments, int result)
+        private bool InlineService(int pc, HpirImport import, IReadOnlyList<int> arguments, int result, int counter)
         {
+            if (import.Service == HpirService.FutureLift)
+                return PublishFutureLift(pc, import, arguments, result, counter);
             if (import.Service == HpirService.ParseF64)
             {
                 ParseShortInteger(pc, arguments[0], result);
                 return true;
             }
-            if (import.Service == HpirService.Path) return NativePathText(import, arguments, result);
+            if (import.Service == HpirService.FutureDemand)
+                return ReadyFutureDemand(pc, import, arguments, result);
+            if (import.Service is HpirService.ProcessExit or HpirService.ProcessSuccess)
+                return ReadyProcessProjection(pc, import, arguments, result, counter);
+            if (import.Service == HpirService.TypeName)
+                return ReadyTypeName(import, arguments, result);
+            if (import.Service == HpirService.TypeAccepts)
+                return ReadyTypeAccepts(arguments, result);
+            if (import.Service == HpirService.AllocateObject)
+                return ReadyAllocation(pc, import, result, counter);
+            if (import.Service == HpirService.Path)
+                return ReadyPathCapture(import, arguments) || ReadyQualification(pc, import, arguments)
+                    || NativePathText(import, arguments, result);
             if (import.Service == HpirService.String)
-                return CompareShortText(pc, (HpirStringOp)import.Binding, arguments, result);
-            if (import.Service != HpirService.HasLayout) return ReadyMath(import, arguments, result);
+                return ReadyString(pc, import, arguments, result);
+            if (import.Service != HpirService.HasLayout)
+                return ReadyMath(import, arguments, result) || ReadyLeaf(pc, import, arguments, result);
             Load(arguments[0], 8);
             Emit(0x48, 0x85, 0xc0); // test rax, rax; a null payload already has a zero AL
             int isNull = Conditional(0x84);

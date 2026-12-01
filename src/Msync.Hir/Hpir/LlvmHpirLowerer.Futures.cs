@@ -290,7 +290,7 @@ public static partial class LlvmHpirLowerer
                 {
                     if (user is LlvmStoreInstruction root && root.ValueOperand == input
                         && (geometry.StoredTextAddress(root.PointerOperand) || geometry.TextFieldStorage(root.GetOperandUse(1))
-                            || geometry.PromptInputStore(root).HasValue || geometry.ReadySessionTextStore(root))) continue;
+                            || geometry.ReadySessionTextStore(root))) continue;
                     if (user is LlvmReturnInstruction
                         && (geometry.SessionTextEntry(function) || geometry.TextResult(function))) continue;
                     if (user is LlvmInstruction forwarded && geometry.TextResult(forwarded)
@@ -305,14 +305,19 @@ public static partial class LlvmHpirLowerer
                         && (ObservesTextArgument(observed, input) || FormatObservesText(observed, input)
                             || geometry.LiftedTextConcat(observed) || TextReduction(observed, input)
                             || PathTextDemand(observed, input)
-                            || ProcessTextArgument(observed, input) || geometry.TextCallArgument(observed, input))) continue;
+                            || ProcessTextArgument(observed, input) || geometry.TextCallArgument(observed, input) || geometry.RegexOperation(observed, out _))) continue;
+                    if (user is LlvmCallInstruction typeTest && geometry.TextTypePredicate(typeTest) is not null)
+                    {
+                        MarkAbiValue(typeTest);
+                        continue;
+                    }
                     if (user is not LlvmCallInstruction { CalledFunction: { } target, ArgumentCount: 1 } call)
-                        throw Error("a text completion crossing an unfinished physical carrier boundary", user as LlvmInstruction);
+                        throw Error("a text completion crossing an unfinished physical carrier boundary: " + CarrierUse(user), user as LlvmInstruction);
                     if ((geometry.StoredText(input) || geometry.MixedTextResult(input))
-                        && !geometry.NarrowsText(call) && !geometry.TextOutput(target))
+                        && !geometry.ForwardsText(call) && !geometry.TextOutput(target) && geometry.TextProjection(call) is null)
                         throw Error("an unfinished observation of mixed stored Text", call);
                     if (geometry.TextProjection(call) is not null) Enqueue(call);
-                    else if (geometry.NarrowsText(call)) EnqueueText(call);
+                    else if (geometry.ForwardsText(call)) EnqueueText(call);
                     else if (!geometry.TextOutput(target) && geometry.ObservedTextParse(target) is null)
                         throw Error("a text completion crossing an unfinished physical carrier boundary", call);
                 }
@@ -426,6 +431,8 @@ public static partial class LlvmHpirLowerer
 
         private bool FutureUse(LlvmValue value, LlvmUser user)
         {
+            if (user is LlvmCondBrInstruction branch && branch.Condition == value
+                || user is LlvmSelectInstruction select && select.Condition == value) return true;
             if (FutureCell(user) && FutureOperands(user) is { } inputs && inputs.Contains(value)) return true;
             if (user is LlvmStoreInstruction store && store.ValueOperand == value)
                 return geometry.FutureStorageDelta(store.GetOperandUse(1)) is not null || geometry.ReadySessionScalarStore(store);
@@ -477,6 +484,7 @@ public static partial class LlvmHpirLowerer
                 EmitCall(call, ~geometry.TextInputImport(input), Location(call), []);
                 return true;
             }
+            if (call.ArgumentCount == 2 && TryTextTypePredicate(call)) return true;
             if (call.ArgumentCount == 1 && TextCell(call.GetArgument(0)))
                 return TryTextFutureUse(call, target);
             if (call.ArgumentCount == 1 && geometry.RepresentationOperation(call) == LlvmRuntimeConversionOperation.IsNull
@@ -569,16 +577,30 @@ public static partial class LlvmHpirLowerer
                 // The dominating Bool demand published the same completion's
                 // first lane. Reading it cannot suspend or manufacture a Future.
                 int readyText = Reserve(8, 8);
-                Add(new(HpirOp.CopyU64, readyText, ~text), call.Source);
+                if (geometry.StoredText(call.GetArgument(0)) || geometry.MixedTextResult(call.GetArgument(0)))
+                    Copy(HpirWidth.U64, readyText, ObserveText(call, call.GetArgument(0)), call.Source);
+                else Add(new(HpirOp.CopyU64, readyText, ~text), call.Source);
                 EmitImportCall(call, geometry.ScalarParseImport(parse), [readyText], safepoint: false);
                 return true;
             }
             if (geometry.TextProjection(call) is { } projection)
             {
-                EmitCall(call, ~geometry.TextInputImport(projection), Location(call), [text]);
+                if (geometry.StoredText(call.GetArgument(0)) || geometry.MixedTextResult(call.GetArgument(0)))
+                    SelectTextCarrier(call, call.GetArgument(0), pending =>
+                    {
+                        int completion = text;
+                        if (!pending)
+                        {
+                            completion = Reserve(8, 8);
+                            EmitCall(call, ~geometry.ReadyTextCompletionAllocator(), completion, []);
+                            Copy(HpirWidth.U64, ~completion, text, call.Source);
+                        }
+                        EmitCall(call, ~geometry.TextInputImport(projection), Location(call), [completion]);
+                    });
+                else EmitCall(call, ~geometry.TextInputImport(projection), Location(call), [text]);
                 return true;
             }
-            if (geometry.NarrowsText(call))
+            if (geometry.ForwardsText(call))
             {
                 Alias(call, text);
                 ForwardTextTag(call, call.GetArgument(0));

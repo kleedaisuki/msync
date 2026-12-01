@@ -27,6 +27,7 @@ public static partial class Compiler
         int optimization, CompilationTrace? trace)
     {
         if (optimization == 0) return graph;
+        using var names = graph.Module.Context.ObserveNames(trace);
         for (int index = 0; index < graph.Module.Functions.Count; ++index)
         {
             LlvmFunction function = graph.Module.Functions[index];
@@ -50,9 +51,11 @@ public static partial class Compiler
         bool canonicalized = LlvmLoopSimplify.Run(function, tree, loops, trace: trace);
         bool closed = LlvmLcssa.Run(function, tree, loops, trace);
         LlvmLoopChanges loopChanges = OptimizeLlvmLoops(function, tree, loops, trace);
-        bool propagated = LlvmSccp.Run(function, trace);
+        bool propagated = LlvmSccp.RunWithCfgChanges(function, out bool sccpCfgChanged, trace);
         bool eliminated = LlvmDeadCodeElimination.Run(function, trace);
-        var cleanupTree = new LlvmDominatorTree(function, trace);
+        // Earlier CFG-changing passes maintain tree in place; SCCP has no updater.
+        bool reuseDominators = !sccpCfgChanged;
+        var cleanupTree = reuseDominators ? tree : new LlvmDominatorTree(function, trace);
         bool combined = OptimizeLlvmCombine(function, cleanupTree, trace);
         var postDominators = new LlvmDominatorTree(function, trace, isPostDominator: true);
         LlvmAdceChanged aggressivelyEliminated = LlvmAdce.Run(function, postDominators, cleanupTree, trace: trace);
@@ -72,6 +75,9 @@ public static partial class Compiler
         trace?.Metric("dce.changed", eliminated ? 1 : 0);
         trace?.Metric("instcombine.changed", combined ? 1 : 0);
         trace?.Metric("analysis.dominator.reused_after_sroa", 1);
+        trace?.Metric("analysis.dominator.reused_after_sccp", reuseDominators ? 1 : 0);
+        trace?.Metric("analysis.dominator.rebuilt_after_sccp", reuseDominators ? 0 : 1);
+        trace?.Metric("analysis.dominator.refresh_reason.sccp_cfg", sccpCfgChanged ? 1 : 0);
         trace?.Metric("analysis.dominator.reused_for_memory_cleanup", 1);
         trace?.Metric("adce.changed", aggressivelyEliminated.ChangedAnything ? 1 : 0);
         trace?.Metric("adce.control-flow.changed", aggressivelyEliminated.ChangedControlFlow ? 1 : 0);

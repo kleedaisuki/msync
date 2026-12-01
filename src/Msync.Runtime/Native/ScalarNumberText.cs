@@ -19,7 +19,7 @@ internal static class ScalarNumberText
         return NumberTextPath.General;
     }
 
-    private static bool TryShortInteger(ReadOnlySpan<char> text, out double number)
+    internal static bool TryShortInteger(ReadOnlySpan<char> text, out double number)
     {
         number = 0;
         if (text.IsEmpty || text.Length > 16) return false;

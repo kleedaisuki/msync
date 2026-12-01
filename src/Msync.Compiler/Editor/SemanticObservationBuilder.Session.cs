@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using Msync.Compiler.Semantics;
 using Msync.Core;
 using Msync.Hir;
@@ -8,9 +9,37 @@ namespace Msync.Compiler;
 
 internal sealed partial class SemanticObservationBuilder
 {
-    internal static SemanticObservationView DescribeSession(BoundProgram program, SemanticContext context, CompilationTrace? trace = null)
+    internal sealed class SessionIndex
     {
-        SemanticObservationBuilder projection = new(program, default, indexSource: false);
+        // Accepted HIR nodes append monotonically. Editor/failed transactions never advance this prefix.
+        internal readonly Dictionary<HirLocationId, HirNodeId> Initializers = [];
+        internal readonly Dictionary<HirTemplateId, HirSourceRange> TemplateOrigins = [];
+        internal int Nodes { get; private set; }
+
+        internal int Extend(HirBuilder hir, int end)
+        {
+            Debug.Assert(Nodes <= end && end <= hir.Nodes.Count);
+            int scanned = end - Nodes;
+            for (int index = Nodes; index < end; ++index)
+            {
+                HirNode node = hir.Nodes[index];
+                if (node.Kind is HirKind.Scope or HirKind.AllocateScope && hir.Scopes[node.Data].Self is { } self)
+                    Initializers.TryAdd(self, new(index));
+                if (node.Kind != HirKind.Declare || node.Children.Count == 0) continue;
+                HirNodeId initializer = hir.Edges[node.Children.Start];
+                Initializers[new(node.Data)] = initializer;
+                if (hir.Nodes[initializer.Value] is { Kind: HirKind.TemplateClosure } closure)
+                    TemplateOrigins.TryAdd(hir.TemplateClosures[closure.Data].Template, node.Source);
+            }
+            Nodes = end;
+            return scanned;
+        }
+    }
+
+    internal static SemanticObservationView DescribeSession(BoundProgram program, SemanticContext context,
+        SessionIndex index, int acceptedNodeCount, CompilationTrace? trace = null)
+    {
+        SemanticObservationBuilder projection = new(program, default, indexSource: false, index, acceptedNodeCount, trace);
         var attributes = trace is null ? null : new Dictionary<string, string>
         { ["source.file"] = program.Hir.Sources[projection.source.Value].Name };
         var bindings = trace is null ? projection.ProjectSessionValues(context, null)
@@ -39,6 +68,8 @@ internal sealed partial class SemanticObservationBuilder
         }
         trace?.Metric("source.indexes", 0);
         trace?.Metric("initializers.nodes", initializersIndexed ? initializerNodeCount : 0);
+        trace?.Metric("initializers.nodes.scanned", initializerNodesScanned);
+        trace?.Metric("initializers.nodes.reused", initializerNodesReused);
         trace?.Metric("values", values.Count);
         return bindings.ToImmutable();
     }

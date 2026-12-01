@@ -411,6 +411,19 @@ separate slabs. Reused payloads are cleared before publication.
 The 32/48/64-byte free bins are checked directly in the same preference order;
 larger candidates retain the general free list and existing split policy.
 
+The x64 tier can consume existing active-slab capacity directly for a fixed
+record or Process/FutureLift cell. Its execution window carries the active
+slab, remaining collection budget and fitting-free-bin mask; it cannot bypass
+an available reusable block. The heap includes pending native bytes in its
+ordinary collection decision and commits them at actual heap mutations and
+window-owner transitions, rather than copying state at every native reentry.
+Managed heap mutations invalidate that window, and execution disposal untracks
+it before freeing machine state. Reservation, reuse, collection handoff and
+failure diagnostics remain with the existing allocation callback. LLVM uses
+that callback without an unused x64 window. The
+[native allocation evidence](../benchmarks/native-inline-allocation-20261201.md)
+separates the sustained Object/Range/Process gains from pointer-rich controls.
+
 A known base uses the block header directly. A by-location argument or
 captured field that may hold an interior pointer or a stack borrow instead
 has an explicit borrowed offset in its root map or layout. The
@@ -448,6 +461,12 @@ separate session obligation, not part of the executable wire.
 | Known Range producer and consumer | Primitive loop and/or call to a specialized cursor implementation. A live stream or effectful callback retains its demand, ordering and cleanup contract. |
 | Known deferred `Number` or `Bool` | Pointer to a concrete completion layout; specialized helper calls implement lifted operations and demand. No `Task<NativeValue>` in the guest ABI. |
 | Prepared filesystem work | Calls over linked plan/resource data. Bound member lists are not re-enumerated; payloads, failures and completion are still live. |
+
+Range admission is specific to the producer and operation. A declaration in
+`stdlib/ranges.msync` describes the source interface, not the set of physical
+lowerings. For example, iterating `$std::ranges::stride([1, 2, 3], 2)` currently
+reports `E0400` at the `stride` call during HPIR selection. It does not enter a
+generic Range interpreter.
 
 A finite ready union carries a byte discriminator, raw payload as needed
 by its alternatives, and concrete pointer lanes. A proven refinement
@@ -581,6 +600,15 @@ Path-to-String projects the native pathname; REPL display and parse
 errors retain the full endpoint punctuation. The artifact JSON includes
 the real relocation and the editor hover alongside the physical graph.
 
+Filename/stem/extension and lexical predicates parse guest UTF-16 directly
+through the same span-based root/component parser as host Path operations.
+They retain the existing 48-byte record and endpoint/anchor metadata, and
+publish changed Raw/native Text together at the original safepoint. SSH/WSL
+keep POSIX grammar on every host; Windows unqualified local spelling remains
+a separate projection. Component results are ordinary guest Text, not a new
+slice ABI. [Path projection evidence](../benchmarks/guest-path-utf16-20261201.md)
+separates removed managed string traffic from integrated native latency.
+
 Host work is admitted by one execution owner under a typed job ID. The
 host receives copies of its arguments and never holds a guest frame
 pointer. The producer describes direct Process argv as fixed Text, Path,
@@ -674,6 +702,17 @@ compares its index against length independently of the item discriminator.
 An in-range Null is an item, while an out-of-range indexed read takes
 the ordinary absent-index path. `builtin.range.nullable_number_items_packed`
 counts producer conversions rather than reanalyzing values at a pull.
+
+Source element unions are broader than executable literal snapshots. The
+constructor currently accepts a uniform LLVM carrier; ordinary file lowering
+explicitly packs Null/Number literals, but not arbitrary mixed literal operands.
+With the 0.9.6 CLI, `[1, "x"]` passes `analyze` and fails HPIR selection
+at the constructor with `E0400` when consumed. Matching LLVM carriers alone
+are not sufficient: iterating `["x", object { n: 2 }]` emits two raw pointer
+slots rather than tagged union items. Both `item is String` and
+`item is Object` then fail for both items at O0 and O2, including from a
+detached executable. In contrast, a snapshot of Objects with different
+record layouts retains the original pointers and can read a common field.
 
 For a closed producer, the existing concrete field write index retains
 the snapshot carrier at direct `Scope` field consumers when all possible

@@ -10,6 +10,10 @@ public static partial class LlvmInstructionSimplify
 {
     private static LlvmValue? SimplifyOtherInstruction(LlvmInstruction instruction, IReadOnlyList<LlvmValue> operands,
         BinaryQuery q, uint depth)
+        => SimplifyOtherInstruction<IReadOnlyList<LlvmValue>>(instruction, operands, q, depth);
+
+    private static LlvmValue? SimplifyOtherInstruction<TValues>(LlvmInstruction instruction, TValues operands,
+        BinaryQuery q, uint depth) where TValues : IReadOnlyList<LlvmValue>
     {
         return instruction switch
         {
@@ -19,7 +23,8 @@ public static partial class LlvmInstructionSimplify
             LlvmFreezeInstruction => LlvmValueTracking.IsGuaranteedNotToBeUndefOrPoison(operands[0], q.Tree, q.Context, q.Metrics, assumptions: q.Assumptions, allowEphemerals: q.AllowEphemerals, conditions: q.DC)
                 ? operands[0] : null,
             LlvmCallInstruction call => SimplifyScalarCall(call, operands, q),
-            LlvmGetElementPtrInstruction gep => SimplifyScalarGep(gep, operands[0], operands.Skip(1).ToArray(), q),
+            LlvmGetElementPtrInstruction gep => SimplifyGepInst(gep.SourceElementType, operands[0],
+                new OperandTail<TValues>(operands, 1), gep.NoWrapFlags, q),
             LlvmLoadInstruction load => SimplifyScalarLoad(load, operands[0], q),
             _ => FoldBitwiseReplacedOperands(instruction, operands, q)
         };
@@ -61,17 +66,28 @@ public static partial class LlvmInstructionSimplify
         return null;
     }
 
-    private static LlvmValue? SimplifyScalarCall(LlvmCallInstruction call, IReadOnlyList<LlvmValue> operands, BinaryQuery q) =>
+    private static LlvmValue? SimplifyScalarCall<TValues>(LlvmCallInstruction call, TValues operands, BinaryQuery q)
+        where TValues : IReadOnlyList<LlvmValue> =>
         SimplifyCallCore(call, operands[^1], operands, q);
 
     private static LlvmValue? SimplifyCallCore(LlvmCallInstruction call, LlvmValue callee, IReadOnlyList<LlvmValue> operands, BinaryQuery q)
+        => SimplifyCallCore<IReadOnlyList<LlvmValue>>(call, callee, operands, q);
+
+    private static LlvmValue? SimplifyCallCore<TArguments>(LlvmCallInstruction call, LlvmValue callee,
+        TArguments operands, BinaryQuery q) where TArguments : IReadOnlyList<LlvmValue>
     {
         Count(q.Metrics, "simplify.call.queries");
         if (call.TailCallKind == LlvmTailCallKind.MustTail) return null;
         if (callee is LlvmUndefValue or LlvmConstantPointerNull) return LlvmPoisonValue.Get(call.Type);
         if (callee is LlvmFunction { IntrinsicDescriptor: { } descriptor })
-            return SimplifyScalarIntrinsic(descriptor.Kind, call.Type, operands.Take(call.ArgumentCount).ToArray(), q);
-        if (call.CalledFunction is not null)
+        {
+            LlvmValue[] arguments = call.ArgumentCount == 0 ? [] : new LlvmValue[call.ArgumentCount];
+            for (int index = 0; index < arguments.Length; ++index) arguments[index] = operands[index];
+            Count(q.Metrics, "simplify.call.arguments.materialized");
+            return SimplifyScalarIntrinsic(descriptor.Kind, call.Type, arguments, q);
+        }
+        Count(q.Metrics, "simplify.call.arguments.deferred");
+        if (q.Metrics is not null && call.CalledFunction is not null)
         {
             bool constantArgs = true;
             for (int index = 0; index < call.ArgumentCount; ++index)
@@ -79,5 +95,13 @@ public static partial class LlvmInstructionSimplify
             if (constantArgs) Count(q.Metrics, "simplify.call.unrepresented_tli_intrinsic");
         }
         return null;
+    }
+
+    private readonly struct CallArgumentList(LlvmCallInstruction call) : IReadOnlyList<LlvmValue>
+    {
+        public int Count => call.ArgumentCount;
+        public LlvmValue this[int index] => call.GetArgument(index);
+        public IEnumerator<LlvmValue> GetEnumerator() => call.Arguments.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

@@ -6,6 +6,9 @@ using Msync.Runtime.Native;
 using NativePathValue = Msync.Core.Native.NativePath;
 
 if (args.FirstOrDefault() == "--cohort") { await FiniteCohortChecks.RunAsync(args[1]); return; }
+if (args.Contains("--archive-timestamps", StringComparer.Ordinal)) { await ArchiveTimestampChecks.RunAsync(); return; }
+if (args.Contains("--publication-queue", StringComparer.Ordinal)) { await PublicationQueueChecks.RunAsync(); return; }
+if (args.Contains("--local-cohort", StringComparer.Ordinal)) { await LocalCohortChecks.RunAsync(expectQueued: true); return; }
 
 if (args.Contains("--batch-only", StringComparer.Ordinal)) { await BatchChecks.RunAsync(); return; }
 if (args.Contains("--relay-batch-only", StringComparer.Ordinal)) { await RelayBatchChecks.RunAsync(); return; }

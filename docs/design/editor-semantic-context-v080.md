@@ -1099,3 +1099,150 @@ it outside submission spans. Their compiler children distinguish value
 projection, type-table snapshots, binding presentation and concepts, with source
 identity, scan/work counts and single-source versus joined field decisions.
 These spans are opt-in; disabled recording does not collect the counters.
+
+## Revision-owned lexing and declaration reachability (2026-12-01)
+
+The current editor parse publishes the lexer observations alongside its typed
+projection. Neither bindings rebase nor a retained append prefix owns the
+new revision's lexical coordinates: token highlighting and completion use
+exactly the lexemes observed when lexing the new text. Completion derives one
+ordered sparse index of comments, Strings, and Regexes per revision. It can
+start at the nearest physical newline that is not shielded by a literal;
+ordinary names do not build a binding set for the filesystem candidate filter.
+Detached callers still use the same authoritative lexer. Semantic tokens walk
+source lines in increasing offset order and classify simple ASCII identifiers
+without invoking the compound-token regex. The same UTF-16 ranges, incomplete
+literal diagnostics, full/delta payloads, and revision ownership still apply.
+
+Outbound completion stores items and edit ranges as typed values. The response
+converter writes them to the existing reusable UTF-8 transport writer, avoiding
+per-item JSON trees and first-request metadata for each completion field. The
+resolver still accepts the same structured `data` tuple and sends documentation
+only in the same situations prescribed by client capability negotiation. See
+[LSP completion and initialization](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).
+
+A selective Callgrind window around `didOpen` → checked typed hover on the
+400-binding fixture (`tests/Msync.EndToEnd/lsp_latency.py::document`) found
+173,214,072 instructions on its analysis worker. Of those, 144,919,187
+(83.7%) were in `SemanticObservationBuilder.Freeze`; the HashSet union of all
+cumulative visibility snapshots consumed 138,387,496 (79.9%). The map updates
+were already persistent, but freeze was enumerating the same locations at
+every source point. Local declarations are unconditionally materialized, so
+freeze now skips visibility scanning when there are no foreign declaration
+candidates. In cross-source projections it tracks only foreign candidates and
+stops when every one has been found; the exact scope maps stay authoritative.
+For a common append, the first lexical scope already contains the inherited
+root. Standard modules and other unresolved candidates keep the full precise
+selection path. Cancellation is observed at scope and declaration boundaries.
+
+The outer `editor.observation.freeze` span and its
+`editor.observation.foreign_declarations` child record projected declaration and
+value counts, snapshot count, foreign candidates and hits, and visited/skipped
+scopes. `lsp.completion` and its sibling `lsp.semantic_tokens` separately record
+lexeme source, sparse-index construction/reuse, typed candidate count, token
+encoding work, generation, and failure outcome under the causal LSP request.
+A real LSP oracle checks same-revision reuse, prior definition identity after
+an append, CRLF/CR/astral ranges, lexical shielding, `E0104` recovery, and
+wire-equivalent negotiated completion. Raw matched journeys and selective
+Callgrind results are in `artifacts/benchmarks/editor-shared-lexemes/`.
+
+In the same selective opening window the final candidate's analysis worker
+executed 34,838,215 instructions (-79.9%); `Freeze` fell to 6,519,465
+(-95.5%). The final diagnostic flat400 run confirmed that opening skipped all
+801 visibility snapshots, and each processed append checked one inherited
+400-binding scope and found all 400 foreign declarations. The residual append
+cost is projection of those inherited declaration/value views themselves:
+1,346,776 managed bytes per sampled append, even though its reachability phase
+only took 0.13–0.14 ms. On an open document the semantic body (~11.5 million
+instructions in the sampled worker) is now the largest remaining owner.
+
+The frozen Linux x64 Native AOT image was
+`f008b9f7e47ca9e7f62836ee0a9b7437dfb429f9dbe188fdacebcd0af67b1f31`;
+the editor-focused integration image was
+`a503ae35290553e61c4eed11fe526840529466fa2a03ed678e1baf4a684fcf1e`.
+Timing used the maintained actual LSP journeys, fresh randomized pairs on CPU 8
+and telemetry disabled. Changes are medians of pairwise RTT ratios, not ratios
+of P50s. The warm check used 13 fresh pairs with 20 checked repeated replies per
+feature after the document was analyzed.
+
+| Actual LSP observation | Frozen / candidate P50 (ms) | Paired change | Faster pairs |
+| --- | ---: | ---: | ---: |
+| Flat400 open and typed hover | 44.645 / 15.371 | -58.6% | 21/21 |
+| Flat400 first semantic tokens | 4.384 / 3.561 | -21.2% | 20/21 |
+| Flat400 entire 16-edit burst | 37.052 / 29.719 | -13.4% | 18/21 |
+| Flat400 completion after burst | 23.409 / 19.239 | -7.8% | 13/21 |
+| Flat400 warm ordinary completion | 5.932 / 3.854 | -36.7% | 13/13 |
+| Realistic ordinary completion | 0.862 / 0.664 | -20.4% | 19/21 |
+
+Both images emitted exactly 8,974 and 95,481 completion payload bytes in the
+realistic and flat400 journeys respectively. Warm full-token response was
+approximately unchanged (1.036 / 1.042 ms, six of 13 faster; the new encoder
+runs only on misses). On an independent CPU-9 realistic run with 41 fresh
+pairs, cold standard completion was 3.740 / 3.430 ms (paired -7.3%, 32/41),
+but CPU 8 showed +3.4%; no robust cold gain is claimed. Tiny realistic hover
+was 0.285 / 0.301 ms (+10.0% paired, 16/41) on CPU 9 with the same direction
+on CPU 8. This optimization does not accelerate every editor operation.
+
+Reference commands (replace `BASE`/`CANDIDATE` with the fixed image paths):
+
+```sh
+taskset -c 8 python3 tests/Performance/editor_latency.py --baseline BASE \
+  --candidate CANDIDATE --case realistic --case flat400 --samples 21 \
+  --output artifacts/benchmarks/editor-shared-lexemes/paired.json
+python3 tests/Msync.EndToEnd/lsp_lexical_projection.py --baseline BASE \
+  --binary CANDIDATE --work .temp/editor-lexical-check
+```
+
+## Generation-owned token wire values (2026-12-01)
+
+Full semantic-token projection now retains the canonical writer-produced UTF-8
+number array, not a parsed JSON document. The protocol writer copies that
+immutable outbound value directly into its existing response buffer. Each reply
+still receives a distinct `JsonValue` parent wrapper; no mutable JSON node or
+buffer is shared across response envelopes. The constructor accepts integer
+tokens only and produces its own bytes with the platform serializer, so raw
+writing avoids validating/reformatting a value already owned by that writer;
+it is not an input-JSON fast path. No custom transport or handwritten number
+codec is added.
+
+Delta-capable documents retain current/prior integer snapshots under the same
+generation contract. Inserted delta data uses the same outbound value while
+result IDs, close/reopen identity, UTF-16 locations and cache lifetime remain
+unchanged. An unnegotiated full-only client retains no extra integer cache.
+The owning semantic-token span records actual encoding build/reuse, bytes and
+delta inserted/removed work; framing/transport ownership remains on the event
+loop. Exact Native AOT benchmark and compatibility receipts are in
+[semantic token encoding](../benchmarks/editor-token-encoding-20261201.md).
+
+## Single occurrence queries (2026-12-01)
+
+A hover lookup now selects one covering lexical/semantic occurrence directly
+instead of constructing and sorting the general full occurrence projection.
+Semantic values still replace an equal-span lexical value; the shortest covering
+span wins, with start ordering for equal lengths. Only the selected concept view
+needs presentation. Full enumeration keeps its existing lazy, immutable owner
+and ordered values. No additional cache, analysis generation or public API is
+introduced; keyword/null hover and JSON rendering keep their established paths.
+The owning hover observation carries the request's source offset, selected
+source range, kind and allocation. Actual Native acceptance, unchanged Unicode
+and cancellation/source contracts, and the rejected typed-response alternative
+are recorded in [single-match hover lookup](../benchmarks/editor-hover-20261201.md).
+
+## Completion resolve ownership and context selection (2026-12-01)
+
+Completion resolve edits an independently owned clone of the parsed incoming
+JSON element instead of converting it to text and parsing it again. Unknown
+client properties remain intact, and no response DOM depends on the input PDU's
+lifetime. The existing generation/offset data tuple, stale-generation behavior,
+documentation lookup and malformed-parameter diagnostics remain authoritative.
+
+Semantic visibility selection uses a single ordered scan: smallest containing
+owner, latest visible point within that owner, then concrete observations within
+that winning pair. All equal winners retain input order. `At`, `ConceptsAt` and
+`Resolve` keep their public contracts and immutable analysis owner; no query
+cache or document history is introduced. Actual request-owned resolve telemetry
+separates input copy, semantic lookup and documentation render, records source
+context and branch outcomes, and preserves the originating error. It does not
+attach current-request counters to the earlier analysis span. Native A/A,
+isolated counterfactuals and protocol/selection contracts are recorded in
+[completion resolve](../benchmarks/editor-completion-resolve-20261201.md).

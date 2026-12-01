@@ -12,7 +12,7 @@ public static partial class LlvmInstCombine
         private LlvmInstruction? VisitCallInst(LlvmCallInstruction call)
         {
             Count("calls.visited");
-            if (!call.UseEmpty && LlvmInstructionSimplify.SimplifyCall(call, call.CalledOperand, call.Arguments.ToArray(), Query(call)) is { } simplified)
+            if (!call.UseEmpty && LlvmInstructionSimplify.SimplifyCall(call, Query(call)) is { } simplified)
                 return ReplaceInstUsesWith(call, simplified);
             // All C library functions are disabled for this target runtime ABI.
             // Allocation/free attributes, when represented, are queried by their source utilities, never by user symbol spelling.

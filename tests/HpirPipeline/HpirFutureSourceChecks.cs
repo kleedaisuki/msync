@@ -9,6 +9,7 @@ internal static class HpirFutureSourceChecks
 {
     internal static void Run()
     {
+        HpirReadyFutureDemandChecks.Run();
         if (OperatingSystem.IsWindows()) return;
         string root = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(root, "Directory.Build.props")))

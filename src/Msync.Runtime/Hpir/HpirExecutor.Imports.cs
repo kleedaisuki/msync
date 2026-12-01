@@ -28,7 +28,7 @@ internal static unsafe partial class HpirExecutor
                     frame, destination, options, token);
                 return;
             case HpirService.LiveTransfer or HpirService.LiveTransferFutureText or HpirService.LiveTransferBoolText
-                or HpirService.LiveTransferSelection:
+                or HpirService.LiveTransferSelection or HpirService.LivePathSnapshotTransfer:
                 CallLiveTransfer(program, ref heap, ref work, active, diagnostics, counts, pc, import, call, frame, destination,
                     options, token, anchors.Binding(program.Context));
                 return;
@@ -131,7 +131,7 @@ internal static unsafe partial class HpirExecutor
                 ParseScalarCast(import.Service, Read<nint>(frame, call.Arguments[0]), frame, destination,
                     diagnostics, active->Function, pc);
                 return;
-            case HpirService.ReadLineText or HpirService.ReadStdinText or HpirService.DemandText or HpirService.TextIsNull or HpirService.TextParseNumber
+            case HpirService.ReadLineText or HpirService.ReadStdinText or HpirService.DemandText or HpirService.TextIsNull or HpirService.TextParseNumber or HpirService.TextParseBool
                 or HpirService.ProcessStdout or HpirService.ProcessStderr or HpirService.ProcessTextReady:
                 InvokeTextInput(program, ref heap, ref work, active, diagnostics, counts, pc, import, call.Arguments,
                     frame, destination, options, token);

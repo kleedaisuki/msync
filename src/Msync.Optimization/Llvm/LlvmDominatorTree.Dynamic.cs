@@ -81,7 +81,7 @@ public sealed partial class LlvmDominatorTree
         }
         if (inverse)
         {
-            foreach (var predecessor in Predecessors(block)) yield return predecessor;
+            foreach (var predecessor in PredecessorEdges(block)) yield return predecessor;
             yield break;
         }
         var terminator = block.GetTerminator();

@@ -35,6 +35,18 @@ The root language acceptance suite separately exercises source compilation and
 artifact execution; this focused executable isolates transfer semantics from
 frontend syntax.
 
+Use `--publication-queue` for the focused Linux staged-copy journey: actual
+eight-file depth and four flush workers, the 64 KiB eligibility boundary,
+ordered publication failure/retry, exact native timestamps/modes, receiver-owned
+state and owned-stage cleanup. `--archive-timestamps` checks per-writer exact
+PAX timestamp inheritance against independent GNU-tar extraction, including
+one-nanosecond transitions, Unicode/link names and canceled reuse.
+`--local-cohort` exercises the finite local Path batch: shared small-file stages,
+large/directory/link barriers, exact native names and metadata, producer and
+publication failure prefixes/retries, receiver-owned state and hardlink identity.
+It also checks an intermediate directory-link dependency: replacing a selected
+target link must become visible before accessing the next source through it.
+
 `ssh_journeys.py` reuses the typed fixture in
 `tests/support/ssh_fixture.py` so transport and language journeys use the same host keys,
 native alias configuration, process counting, and owned daemon lifetime. Product

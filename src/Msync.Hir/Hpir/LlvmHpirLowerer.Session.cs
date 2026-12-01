@@ -29,14 +29,17 @@ public static partial class LlvmHpirLowerer
 
         private void RememberSessionScopeLayout(int logical, int physical)
         {
-            if (graph.SessionScopeLayouts?.GetValueOrDefault(logical) is not { } structure) return;
+            var structure = graph.SessionScopeLayouts?.GetValueOrDefault(logical);
+            if (structure is null && graph.SessionGeneration is not null && graph.MutableCellLayouts.Contains(logical))
+                structure = structs[logical];
+            if (structure is null) return;
             var fields = graph.Layouts[logical].Fields;
             var result = new HpirSessionField[fields.Count];
             for (int index = 0; index < fields.Count; ++index)
             {
                 var type = structure.Elements[index];
                 int offset = FieldOffset(structure, (uint)index);
-                int completion = TailAtPayloadOffset(logical, offset) is { } tail ? offset + tail : -1;
+                int completion = FieldCompletionOffset(logical, index);
                 var kind = graph.Types[fields[index].Type].Kind;
                 result[index] = new(fields[index].Name, offset, kind, SessionUnion(type), completion,
                     (kind & TypeKind.Range) != 0 ? ReflectedType(fields[index].Type) with { Kind = TypeKind.Range } : null);
@@ -64,10 +67,14 @@ public static partial class LlvmHpirLowerer
         {
             if (graph.SessionGeneration is not { } session) return null;
             var resultType = graph.Types[graph.SourceFunctions[graph.Entry].ResultType];
-            string? scopeBoundary = graph.FutureFields.Count == 0 ? null : PrivateSessionResultBoundary(resultType);
-            bool displaysFutures = graph.FutureFields.Count != 0 && scopeBoundary is null;
-            trace?.Metric("session.scope_future_fields", graph.FutureFields.Count);
-            trace?.Metric("session.scope_fields_at_display", displaysFutures ? graph.FutureFields.Count : 0);
+            int scopeFutureFields = graph.FutureFields.Count(field => !sessionScalarLayouts.Contains(field.Layout));
+            bool returnsScope = (resultType.Kind & TypeKind.Scope) != 0;
+            bool stableFields = graph.FutureFields.All(field => FieldCompletionOffset(field.Layout, field.Ordinal) >= 0
+                && reservedFutureFields.ContainsKey(field.Layout));
+            string? scopeBoundary = scopeFutureFields == 0 || !returnsScope || stableFields ? null : PrivateSessionResultBoundary(resultType);
+            bool displaysFutures = scopeFutureFields != 0 && returnsScope && scopeBoundary is null;
+            trace?.Metric("session.scope_future_fields", scopeFutureFields);
+            trace?.Metric("session.scope_fields_at_display", displaysFutures ? scopeFutureFields : 0);
             trace?.Metric("session.future_parameters", graph.FutureParameters.Count);
             trace?.Metric("session.future_results", graph.FutureResults.Count);
             trace?.Metric("session.result.pending", graph.FutureResults.Contains(graph.Entry) ? 1 : 0);
@@ -100,22 +107,34 @@ public static partial class LlvmHpirLowerer
             trace?.Metric("session.type_witnesses.total", program.TypeLiterals.Count);
             TypeRef[] witnesses = sessionTypeWitnesses!.ToArray();
             var textSlots = TextSlots();
+            HashSet<int> scalarLayouts = session.HpirLayouts is { } inherited ? new(inherited.ScalarLayouts) : [];
+            foreach (var field in graph.FutureFields)
+                if (sessionScalarLayouts.Contains(field.Layout)) scalarLayouts.Add(field.Layout);
+            trace?.Metric("session.scalar.reserved_layouts", sessionScalarLayouts.Count);
+            trace?.Metric("session.scalar.completion_layouts", scalarLayouts.Count);
+            HashSet<LlvmFieldCarrier> futureFields = session.HpirLayouts is { } inheritedFields ? new(inheritedFields.FutureFields) : [];
+            futureFields.UnionWith(graph.FutureFields);
             var snapshots = SessionSnapshots();
             trace?.Metric("session.vector_layouts", snapshots.Count);
-            var sessionIds = displaysFutures ? SessionLayoutsWithoutPresentedScope() : layoutIds;
+            var sessionIds = displaysFutures && !stableFields ? SessionLayoutsWithoutPresentedScope() : layoutIds;
             session.HpirLayouts = new(program.Layouts, sessionIds, TextLayoutIndex, aliasLayout, sessionPathLayout,
-                sessionScopeLayouts, textSlots, snapshots);
+                sessionScopeLayouts, textSlots, snapshots) { ScalarLayouts = scalarLayouts, FutureFields = futureFields };
             session.HpirTypes = new(program.TypeLiterals, typeIds, witnesses);
             bool startsProcesses = program.Imports.Any(import => import.Service is HpirService.ProcessStart or HpirService.ProcessSpawn);
             trace?.Metric("session.process_owner", startsProcesses ? 1 : 0);
             bool storesFileReads = textSlots.Count != 0 && program.Imports.Any(import => import.Service == HpirService.ReadFileText);
+            bool storesLineReads = (textSlots.Count != 0 || futureFields.Count != 0) && program.Imports.Any(import => import.Service is HpirService.ReadLineText or HpirService.ReadStdinText);
+            trace?.Metric("session.input_owner", storesLineReads ? 1 : 0);
             trace?.Metric("session.file_read_owner", storesFileReads ? 1 : 0);
             trace?.Metric("session.path_origins.relocations", sessionPathRelocations?.Count ?? 0);
             trace?.Metric("session.path_origins.prepared", preparedPathOrigins?.Count ?? 0);
             return new(program, session.Number, kind, sessionCellRelocations ?? new Dictionary<int, HpirSessionCell>())
             {
                 Owner = session.Owner, Witnesses = witnesses, ReturnBytes = resultBytes, ResultUnion = resultUnion,
-                ScopeLayouts = sessionScopeLayouts, AdmitsRetainedWork = startsProcesses || storesFileReads, TextSlots = textSlots,
+                HasScalarCompletions = futureFields.Count != 0,
+                HasScopeCompletions = graph.FutureCaptures.Count != 0 || futureFields.Any(field =>
+                    graph.SessionScopeLayouts?.ContainsKey(field.Layout) == true),
+                ScopeLayouts = sessionScopeLayouts, AdmitsRetainedWork = startsProcesses || storesFileReads || storesLineReads, TextSlots = textSlots,
                 StreamsRange = graph.SessionStreamsRange, DisplaysFutureScope = displaysFutures, SnapshotLayouts = snapshots,
                 PathRelocations = sessionPathRelocations, PreparedPathOrigins = preparedPathOrigins
             };

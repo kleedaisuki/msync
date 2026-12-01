@@ -14,6 +14,8 @@ public sealed class LlvmNativeMetadata(HirModule hir)
     private readonly Dictionary<TypeRef, int> runtimeTypes = [];
     private readonly Dictionary<int, int> scopeTypes = [];
     private readonly Dictionary<LayoutKey, int> structuralLayouts = [];
+    // Fixed native records must not inherit mutable user-shape completion lanes.
+    private readonly Dictionary<LayoutKey, int> builtinLayouts = [];
     public IReadOnlyList<NativeCodeType> Types => types;
     public IReadOnlyList<NativeCodeLayout> Layouts => layouts;
 
@@ -67,6 +69,23 @@ public sealed class LlvmNativeMetadata(HirModule hir)
         return index;
     }
 
+    public int AddBuiltinLayout(IReadOnlyList<NativeCodeField> fields, CompilationTrace? trace = null)
+    {
+        trace?.AddMetric("layout.builtin.lookups");
+        trace?.AddMetric("layout.builtin.fields", fields.Count);
+        var key = new LayoutKey(fields);
+        if (builtinLayouts.TryGetValue(key, out int existing))
+        {
+            trace?.AddMetric("layout.builtin.cache_hits");
+            return existing;
+        }
+        int index = layouts.Count;
+        builtinLayouts.Add(key, index);
+        layouts.Add(new(key.Fields));
+        trace?.AddMetric("layout.builtin.cache_misses");
+        return index;
+    }
+
     public int Scope(int layout)
     {
         if (scopeTypes.TryGetValue(layout, out int existing)) return existing;
@@ -99,6 +118,7 @@ public sealed class LlvmNativeMetadata(HirModule hir)
         foreach (var pair in runtimeTypes) next.runtimeTypes.Add(pair.Key, pair.Value);
         foreach (var pair in scopeTypes) next.scopeTypes.Add(pair.Key, pair.Value);
         foreach (var pair in structuralLayouts) next.structuralLayouts.Add(pair.Key, pair.Value);
+        foreach (var pair in builtinLayouts) next.builtinLayouts.Add(pair.Key, pair.Value);
         return next;
     }
 

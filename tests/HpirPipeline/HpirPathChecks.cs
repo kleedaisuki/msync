@@ -71,6 +71,7 @@ internal static class HpirPathChecks
 
     internal static void Run()
     {
+        HpirPathCaptureChecks.Run();
         string root = Path.GetFullPath(Path.Combine(".temp", "hpir", "path-journey-" + Guid.NewGuid().ToString("N")));
         string elsewhere = Path.Combine(root, "elsewhere");
         Directory.CreateDirectory(elsewhere);
@@ -82,6 +83,9 @@ internal static class HpirPathChecks
                 CheckLexical(root, level);
                 foreach (bool native in HpirMachineImage.IsSupported ? new[] { false, true } : [false])
                 {
+                    CheckComponents(root, level, native);
+                    CheckComponentEndpoint(root, level, native);
+                    CheckComponentAnchors(root, level, native);
                     CheckOptional(root, level, native);
                     CheckPathOrString(root, level, native);
                     CheckPathEquality(root, level, native);
@@ -91,6 +95,123 @@ internal static class HpirPathChecks
         }
         finally { Directory.Delete(root, recursive: true); }
         Console.WriteLine("PASS HPIR lexical Path and bound live transfer, typed Bool, failure count and dynamic dependencies, O0–O3");
+    }
+
+    private readonly record struct Components(string Input, string Filename, string Stem, string Extension,
+        string? WindowsFilename = null, string? WindowsStem = null, string? WindowsExtension = null);
+
+    private static void CheckComponents(string root, int level, bool native)
+    {
+        const string source = """
+            fn parts(value: Path) {
+                let filename = $std::fs::filename(value) as String;
+                let stem = $std::fs::stem(value) as String;
+                let extension = $std::fs::extension(value) as String;
+                $std::io::println(filename);
+                $std::io::println(stem);
+                $std::io::println(extension);
+                $std::io::println(($std::fs::has_filename(value) == (filename != "")) as String);
+                $std::io::println(($std::fs::has_stem(value) == (stem != "")) as String);
+                $std::io::println(($std::fs::has_extension(value) == (extension != "")) as String);
+            };
+            for value in $std::io::stdin_lines() {
+                parts(value as Path);
+                parts(ssh://lexical-only.invalid @ value);
+                parts($wsl @ value);
+            };
+            """;
+        string longName = new('x', 65_536);
+        Components[] rows =
+        [
+            new("", "", "", ""), new("plain", "plain", "plain", ""),
+            new("/", "", "", ""), new("folder/", "", "", ""),
+            new("a//b.tar.gz", "b.tar.gz", "b.tar", ".gz"),
+            new(".", ".", ".", ""), new("..", "..", "..", ""),
+            new("a/.gitignore", ".gitignore", ".gitignore", ""),
+            new("a/..bar", "..bar", ".", ".bar"), new("a/name.", "name.", "name", "."),
+            new("a/foo...", "foo...", "foo..", "."),
+            new("folder/left\\stem.md", "left\\stem.md", "left\\stem", ".md", "stem.md", "stem", ".md"),
+            new("folder\\leaf.txt", "folder\\leaf.txt", "folder\\leaf", ".txt", "leaf.txt", "leaf", ".txt"),
+            new("C:leaf.txt", "C:leaf.txt", "C:leaf", ".txt", "leaf.txt", "leaf", ".txt"),
+            new("C:\\", "C:\\", "C:\\", "", "", "", ""),
+            new("\\\\server\\share\\leaf.txt", "\\\\server\\share\\leaf.txt", "\\\\server\\share\\leaf", ".txt", "leaf.txt", "leaf", ".txt"),
+            new("a/可莉🧪.𝄞", "可莉🧪.𝄞", "可莉🧪", ".𝄞"),
+            new("a/re\u0301sume\u0301.log", "re\u0301sume\u0301.log", "re\u0301sume\u0301", ".log"),
+            new("a/\0name.txt", "\0name.txt", "\0name", ".txt"),
+            new("a/" + longName + ".bin", longName + ".bin", longName, ".bin")
+        ];
+        string input = string.Join('\n', rows.Select(row => row.Input)) + "\n";
+        var expected = new System.Text.StringBuilder();
+        foreach (Components row in rows)
+        {
+            Append(OperatingSystem.IsWindows());
+            Append(false);
+            Append(false);
+            void Append(bool windows)
+            {
+                expected.Append(windows ? row.WindowsFilename ?? row.Filename : row.Filename).Append('\n');
+                expected.Append(windows ? row.WindowsStem ?? row.Stem : row.Stem).Append('\n');
+                expected.Append(windows ? row.WindowsExtension ?? row.Extension : row.Extension).Append('\n');
+                expected.Append("true\ntrue\ntrue\n");
+            }
+        }
+        HpirProgram program = Prepare(source, root, level);
+        using StringReader reader = new(input);
+        using StringWriter output = new() { NewLine = "\n" };
+        var profile = new RuntimeProfile(instructionSites: true);
+        var execution = new ExecutionOptions(Output: output) { Input = reader, Profile = profile };
+        using var machine = native ? HpirMachineImage.Compile(program, observe: true) : null;
+        _ = machine is null ? HpirExecutor.Run(program, execution) : HpirExecutor.RunMachineCandidate(machine, execution);
+        Require(output.ToString() == expected.ToString(), $"Guest component spelling and predicates O{level}, machine={native}");
+        var functions = profile.Drain().Where(row => row.Name == "vm.function").ToArray();
+        Require(functions.Sum(row => (long)row.Metrics["path_component_projections"]) == rows.Length * 9
+            && functions.Sum(row => (long)row.Metrics["path_lexical_predicates"]) == rows.Length * 9,
+            "Guest UTF16 projections/predicates preserve actual function work counts");
+    }
+
+    private static void CheckComponentEndpoint(string root, int level, bool native)
+    {
+        const string source = """
+            fn project(path: Path) -> Path { $std::fs::stem(path) };
+            let converted = project(ssh://lexical-only.invalid @ "folder/not-number.txt");
+            converted as Number
+            """;
+        HpirProgram program = Prepare(source, root, level);
+        using var machine = native ? HpirMachineImage.Compile(program) : null;
+        try
+        {
+            _ = machine is null ? HpirExecutor.Run(program) : HpirExecutor.RunMachineCandidate(machine);
+            throw new InvalidOperationException("The invalid projected Path Number cast unexpectedly succeeded.");
+        }
+        catch (MsyncException failure) when (failure.Message.Contains("ssh://lexical-only.invalid @ not-number", StringComparison.Ordinal))
+        {
+            Require(failure.Span?.Source == Path.Combine(root, "path-source.msync")
+                && failure.Span?.Start == source.IndexOf("converted as Number", StringComparison.Ordinal),
+                "A projected Path retains endpoint identity and the failing cast's source range");
+        }
+    }
+
+    private static void CheckComponentAnchors(string root, int level, bool native)
+    {
+        const string source = """
+            fn project(value: Path) -> Path { $std::fs::filename(value) };
+            let file = project("./ignored/anchor-saved.txt" as Path);
+            let home = project("ignored/~" as Path);
+            $std::shell::cd("./next");
+            "captured directory" -> file;
+            $std::io::println($std::fs::canonical(home) as String);
+            """;
+        string directory = Path.Combine(root, "component-anchors-" + level + "-" + native);
+        Directory.CreateDirectory(Path.Combine(directory, "next"));
+        HpirProgram program = Prepare(source, directory, level);
+        using StringWriter output = new() { NewLine = "\n" };
+        using var machine = native ? HpirMachineImage.Compile(program) : null;
+        var execution = new ExecutionOptions(WorkingDirectory: Path.Combine(directory, "next"), Output: output);
+        _ = machine is null ? HpirExecutor.Run(program, execution) : HpirExecutor.RunMachineCandidate(machine, execution);
+        Require(File.ReadAllText(Path.Combine(directory, "anchor-saved.txt")) == "captured directory"
+            && !File.Exists(Path.Combine(directory, "next", "anchor-saved.txt")),
+            "A component returned across a guest call keeps its original directory after cd");
+        Require(output.ToString() == directory + "\n", "A projected home token keeps the captured home anchor");
     }
 
     private static void CheckDiscardedProgramResult(string directory)

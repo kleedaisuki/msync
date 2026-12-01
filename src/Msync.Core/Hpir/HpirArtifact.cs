@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Msync.Core.Hpir;
@@ -31,6 +32,14 @@ public static partial class HpirArtifact
     private static void Write(HpirProgram program, Stream stream, CompilationTrace? trace)
     {
         ValidateStage(program);
+        WritePayload(program, stream, trace);
+    }
+
+    internal static void WriteExecutionIdentity(HpirProgram program, Stream stream)
+        => WritePayload(program, stream, null);
+
+    private static void WritePayload(HpirProgram program, Stream stream, CompilationTrace? trace)
+    {
         using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
         writer.Write(Magic);
         writer.Write(FormatVersion);
@@ -128,6 +137,10 @@ public static partial class HpirArtifact
             if (program.IteratorSelections.Count != 0) trace?.Metric("iterator.selection_recipes", program.IteratorSelections.Count);
             return program;
         }
+        catch (MsyncException error) when (error.DiagnosticCode is null)
+        {
+            throw new MsyncException(error.Message, error.Span, error) { DiagnosticCode = ReadErrorCode };
+        }
         catch (Exception error) when (error is IOException or FormatException or OverflowException)
         {
             throw new MsyncException($"Invalid HPIR image: {error.Message}", inner: error)
@@ -164,7 +177,7 @@ public static partial class HpirArtifact
         WriteArray(writer, function.Calls, static (output, call) =>
         {
             output.Write(call.Target);
-            WriteArray(output, call.Arguments, static (binary, argument) => binary.Write(argument));
+            WriteOffsets(output, call.Arguments);
         });
         WriteArray(writer, function.Sources, static (output, source) =>
         {
@@ -188,15 +201,38 @@ public static partial class HpirArtifact
         var result = (HpirWidth)reader.ReadByte();
         var parameters = ReadArray(reader, static input => new HpirParameter(input.ReadInt32(), (HpirWidth)input.ReadByte()), 5);
         var instructions = ReadInstructions(reader);
-        var calls = ReadArray(reader, static input => new HpirCall(input.ReadInt32(), ReadArray(input, static body => body.ReadInt32(), 4)), 8);
+        var calls = ReadArray(reader, static input => new HpirCall(input.ReadInt32(), ReadOffsets(input)), 8);
         var sources = ReadArray(reader, static input => new HpirSource(input.ReadInt32(),
-            new(ReadText(input), input.ReadInt32(), input.ReadInt32())), 16);
+            new(ReadSourceIdentity(input), input.ReadInt32(), input.ReadInt32())), 16);
         var maps = ReadArray(reader, static input => new HpirRootMap(input.ReadInt32(),
             ReadOffsets(input)) { BorrowOffsets = ReadOffsets(input) }, 12);
         return new(name, frame, result, parameters, instructions, calls, sources) { Safepoints = maps };
     }
 
-    private static int[] ReadOffsets(ImageReader reader) => ReadArray(reader, static input => input.ReadInt32(), 4);
+    private static int[] ReadOffsets(ImageReader reader)
+    {
+        int count = reader.ReadTableCount(sizeof(int));
+        if (count == 0) return [];
+        if (!reader.Bounded)
+        {
+            reader.ObserveOffsets(count, bulk: false);
+            return ReadStreamingArray(reader, static input => input.ReadInt32(), count);
+        }
+
+        var offsets = new int[count];
+        reader.ObserveOffsets(count, bulk: BitConverter.IsLittleEndian);
+        if (BitConverter.IsLittleEndian)
+            for (int start = 0; start < count;)
+            {
+                int size = Math.Min(1 << 20, count - start);
+                reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(offsets.AsSpan(start, size)));
+                start += size;
+            }
+        else
+            for (int index = 0; index < count; ++index) offsets[index] = reader.ReadInt32();
+        return offsets;
+    }
+
     private static void WriteOffsets(BinaryWriter writer, IReadOnlyList<int> offsets) =>
         WriteArray(writer, offsets, static (output, offset) => output.Write(offset));
 
@@ -233,6 +269,9 @@ public static partial class HpirArtifact
         internal bool Bounded => extent.HasValue;
         internal long Remaining => extent.GetValueOrDefault() - BaseStream.Position;
         private long instructions, blocks, streamingTables;
+        private long offsetTables, offsets, bulkOffsetTables;
+        private long reusedSourceIdentities, distinctSourceIdentities, sourceCodeUnits;
+        private string? recentSource;
 
         internal int ReadTableCount(int itemBytes)
         {
@@ -261,6 +300,30 @@ public static partial class HpirArtifact
             if (trace is not null) ++streamingTables;
         }
 
+        internal void ObserveOffsets(int count, bool bulk)
+        {
+            if (trace is null) return;
+            ++offsetTables;
+            offsets += count;
+            if (bulk) ++bulkOffsetTables;
+        }
+
+        internal string SourceIdentity(ReadOnlySpan<char> content)
+        {
+            bool reused = recentSource is not null && content.SequenceEqual(recentSource.AsSpan());
+            if (!reused) recentSource = new string(content);
+            ObserveSourceIdentity(content.Length, reused);
+            return recentSource!;
+        }
+
+        internal void ObserveSourceIdentity(int units, bool reused)
+        {
+            if (trace is null) return;
+            sourceCodeUnits += units;
+            if (reused) ++reusedSourceIdentities;
+            else ++distinctSourceIdentities;
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing && trace is not null)
@@ -269,6 +332,12 @@ public static partial class HpirArtifact
                 trace.Metric("decode.block_instructions", instructions);
                 trace.Metric("decode.block_bytes", instructions * InstructionBytes);
                 trace.Metric("decode.streaming_instruction_tables", streamingTables);
+                trace.Metric("decode.offset_tables", offsetTables);
+                trace.Metric("decode.offset_values", offsets);
+                trace.Metric("decode.bulk_offset_tables", bulkOffsetTables);
+                trace.Metric("decode.source_identity_reuses", reusedSourceIdentities);
+                trace.Metric("decode.source_identity_materializations", distinctSourceIdentities);
+                trace.Metric("decode.source_identity_code_units", sourceCodeUnits);
             }
             base.Dispose(disposing);
         }

@@ -27,11 +27,14 @@ internal sealed unsafe partial class HpirSessionState : IDisposable
     private HpirSessionValue? presentedScope;
     private IReadOnlyList<TypeRef> types = [];
     private IReadOnlySet<int>? storedTextSlots;
+    private readonly HashSet<int> normalizedInputSlots = [];
+    private bool scalarCompletions;
+    private bool scopeCompletions;
     private IReadOnlyDictionary<int, HpirSessionField[]> scopeLayouts = new Dictionary<int, HpirSessionField[]>();
     private IReadOnlyDictionary<int, HpirSessionSnapshot> snapshotLayouts = new Dictionary<int, HpirSessionSnapshot>();
     private int textCount, textLayout, generation;
 
-    private readonly record struct PersistentGlobal(nint Address, nint Flag, TypeKind Kind, bool Aliased, HpirSessionUnion? Union);
+    private readonly record struct PersistentGlobal(nint Address, nint Flag, TypeKind Kind, bool Aliased, HpirSessionUnion? Union, int Completion = -1);
 
     internal int GlobalCount => cells.Count + statics.Count + (pathRecords?.Count ?? 0);
 
@@ -46,6 +49,9 @@ internal sealed unsafe partial class HpirSessionState : IDisposable
         generation = submission.Generation;
         types = submission.Witnesses;
         storedTextSlots = submission.TextSlots;
+        normalizedInputSlots.Clear();
+        scalarCompletions = submission.HasScalarCompletions;
+        scopeCompletions = submission.HasScopeCompletions;
         scopeLayouts = submission.ScopeLayouts;
         snapshotLayouts = submission.SnapshotLayouts;
         textLayout = submission.Program.TextLayout;
@@ -69,20 +75,55 @@ internal sealed unsafe partial class HpirSessionState : IDisposable
 
     internal void RetainTextWork(HpirWork owner, HpirWorkSite site)
     {
-        if (storedTextSlots is not { Count: > 0 } slots || owner.Outstanding == 0) return;
+        if (owner.Outstanding == 0) return;
         using var trace = site.Begin("hpir.session.retain_text_work");
-        int retained = 0;
-        foreach (int slot in slots)
+        int retained = 0, inputs = 0;
+        if (storedTextSlots is { } slots)
+            foreach (int slot in slots)
+            {
+                if (!cells.TryGetValue(slot, out var cell) || *(byte*)cell.Flag == 0) continue;
+                nint storage = cell.Aliased ? *(nint*)cell.Address : cell.Address;
+                nint address = *(nint*)(storage + (cell.Union?.PointerOffset ?? 0));
+                if (address == 0 || HpirHeap.HasLayout(address, textLayout)) continue;
+                var completion = (HpirTextCompletion*)address;
+                if (completion->Kind is HpirTextCompletionKind.FileRead or HpirTextCompletionKind.Input
+                    && owner.RetainTextRead(completion->Job, address))
+                {
+                    if (completion->Kind == HpirTextCompletionKind.Input) ++inputs;
+                    else ++retained;
+                }
+            }
+        HpirFuture.SessionRetention? dependencies = null;
+        if (scalarCompletions)
         {
-            if (!cells.TryGetValue(slot, out var cell) || *(byte*)cell.Flag == 0) continue;
-            nint address = *(nint*)cell.Address;
-            if (address == 0 || HpirHeap.HasLayout(address, textLayout)) continue;
-            var completion = (HpirTextCompletion*)address;
-            if (completion->Kind == HpirTextCompletionKind.FileRead && owner.RetainFileRead(completion->Job, address))
-                ++retained;
+            foreach (var cell in cells.Values)
+            {
+                if (cell.Completion < 0 || *(byte*)cell.Flag == 0) continue;
+                nint storage = cell.Aliased ? *(nint*)cell.Address : cell.Address;
+                nint scalar = *(nint*)(storage + cell.Completion);
+                if (!HpirFuture.HasPendingSessionDependency(scalar)) continue;
+                (dependencies ??= new(owner)).Retain(scalar);
+            }
         }
-        trace?.SetMetric("roots.text_slots", slots.Count);
+        int scalarRoots = dependencies?.Roots ?? 0;
+        ScopeRetention scopes = scopeCompletions ? RetainScopeDependencies(owner, ref dependencies, site) : default;
+        inputs += dependencies?.Inputs ?? 0;
+        retained += dependencies?.FileReads ?? 0;
+        if (retained + inputs != 0) heap?.TrackWork(owner);
+        trace?.SetMetric("roots.text_slots", storedTextSlots?.Count ?? 0);
+        trace?.SetMetric("roots.scalar_cells_examined", scalarCompletions ? cells.Count : 0);
+        trace?.SetMetric("roots.scalar_slots", scalarRoots);
+        trace?.SetMetric("roots.scope_objects", scopes.Objects);
+        trace?.SetMetric("roots.scope_fields", scopes.Fields);
+        trace?.SetMetric("roots.scope_pending_fields", scopes.PendingFields);
+        trace?.SetMetric("roots.scalar_dependency_roots", dependencies?.Roots ?? 0);
+        trace?.SetMetric("roots.scalar_nodes", dependencies?.ScalarNodes ?? 0);
+        trace?.SetMetric("roots.text_dependencies", dependencies?.TextNodes ?? 0);
+        trace?.SetMetric("roots.shared_dependencies", dependencies?.SharedNodes ?? 0);
+        trace?.SetMetric("roots.ready_dependencies", dependencies?.ReadyNodes ?? 0);
+        trace?.SetMetric("roots.opaque_dependencies", dependencies?.OpaqueNodes ?? 0);
         trace?.SetMetric("work.file_reads_retained", retained);
+        trace?.SetMetric("work.input_reads_retained", inputs);
     }
 
     internal HpirSessionValue ObserveResult(TypeKind kind, ulong bits, RuntimeTimelineScope? trace) => presentedScope ??
@@ -108,6 +149,7 @@ internal sealed unsafe partial class HpirSessionState : IDisposable
             trace?.SetMetric("heap.reclaimed_bytes", sweep.ReclaimedBytes);
             trace?.SetMetric("gc.process_results_released", sweep.ProcessResultsReleased);
             trace?.SetMetric("gc.file_read_results_released", sweep.FileReadResultsReleased);
+            trace?.SetMetric("gc.input_results_released", sweep.InputResultsReleased);
         }
         return heap;
     }
@@ -139,7 +181,7 @@ internal sealed unsafe partial class HpirSessionState : IDisposable
                 if (!addresses.TryGetValue(key, out var place))
                 {
                     var (allocation, flag) = owner.AllocateGlobal(global.Layout);
-                    place = new(allocation.Address, flag, info.Kind, info.Aliased, info.Union);
+                    place = new(allocation.Address, flag, info.Kind, info.Aliased, info.Union, cell ? info.Completion : -1);
                     addresses.Add(key, place);
                     ++linked;
                 }
@@ -222,6 +264,19 @@ internal sealed unsafe partial class HpirSessionState : IDisposable
     {
         if (!cells.TryGetValue(slot, out var cell) || *(byte*)cell.Flag == 0) return null;
         nint address = cell.Aliased ? *(nint*)cell.Address : cell.Address;
+        if (scalarCompletions && cell.Completion >= 0 && *(nint*)(address + cell.Completion) is not 0 and var scalar)
+        {
+            TypeKind kind = cell.Union is null ? cell.Kind : UnionKind(address);
+            if (kind == TypeKind.Number)
+                return HpirFuture.TryReady<double>(scalar, out double number)
+                    ? Scalar(kind, BitConverter.DoubleToUInt64Bits(number)) : new(kind, 0, RequiresDemand: true);
+            if (kind == TypeKind.Bool)
+                return HpirFuture.TryReady<byte>(scalar, out byte boolean)
+                    ? Scalar(kind, boolean) : new(kind, 0, RequiresDemand: true);
+        }
+        if (storedTextSlots?.Contains(slot) == true)
+            return ObserveBindingText(slot, *(nint*)(address + (cell.Union?.PointerOffset ?? 0)), cell.Kind)
+                with { InputReadyStorage = normalizedInputSlots.Contains(slot) };
         if (cell.Union is { } union)
         {
             TypeKind kind = UnionKind(address);
@@ -248,16 +303,17 @@ internal sealed unsafe partial class HpirSessionState : IDisposable
         Snapshot = address != 0 && snapshotLayouts.TryGetValue(HpirHeap.LayoutOf(address), out var shape) ? shape : null
     };
 
-    private HpirSessionValue ObserveBindingText(int slot, nint value)
+    private HpirSessionValue ObserveBindingText(int slot, nint value, TypeKind kind = TypeKind.String)
     {
+        if (value == 0) return Scalar(TypeKind.Null, 0);
         if (storedTextSlots?.Contains(slot) == true && !HpirHeap.HasLayout(value, textLayout))
         {
             var completion = (HpirTextCompletion*)value;
             if (completion->Kind != HpirTextCompletionKind.Ready)
-                return new(TypeKind.String, 0, RequiresDemand: true);
+                return new(kind, 0, RequiresDemand: true);
             value = completion->Text;
         }
-        return Scalar(TypeKind.String, (ulong)value);
+        return value == 0 ? Scalar(TypeKind.Null, 0) : Scalar(TypeKind.String, (ulong)value);
     }
 
     private static HpirSessionValue Aggregate(TypeKind kind, nint address) => kind switch

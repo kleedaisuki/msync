@@ -31,12 +31,19 @@ internal struct HpirPathValue
     [FieldOffset(HpirPathImports.EndpointAddress)] internal nint EndpointAddress;
 
     internal readonly bool Local => Qualified == 0 || Endpoint == ConnectionKind.Local;
+    internal readonly bool Windows => OperatingSystem.IsWindows()
+        && (Qualified == 0 || Endpoint is not (ConnectionKind.Ssh or ConnectionKind.Wsl));
     internal readonly nint NativeText => Local && Spelling != 0 ? Spelling : Raw;
 
-    internal readonly NativePathValue ToHost(bool contextual = false) => new(HpirTextStorage.Read(Raw).ToString(),
-        contextual ? String(Directory) : null,
+    internal readonly NativePathValue ToHost(bool contextual = false) =>
+        ToHost(contextual ? String(Directory) : null, contextual ? String(Home) : null);
+
+    internal readonly NativePathValue ToHost(string? directory, string? home) => new(HpirTextStorage.Read(Raw).ToString(),
+        directory,
         Qualified == 0 ? null : new NativeConnection(Endpoint, String(EndpointAddress) ?? ""),
-        contextual ? String(Home) : null, String(Spelling));
+        home, String(Spelling));
+
+    internal static string? ReadAnchor(nint address) => String(address);
 
     private static string? String(nint address) => address == 0 ? null : HpirTextStorage.Read(address).ToString();
 }

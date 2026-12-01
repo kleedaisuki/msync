@@ -88,4 +88,13 @@ public sealed partial class HirBuilder
         Barriers.ToImmutableArray(), Adaptations.ToImmutableArray(), entry, Exports.ToImmutableArray(), isSession, TemplateClosures.ToImmutableArray(), Concepts.ToImmutableArray())
         { UnresolvedImports = UnresolvedImports.ToImmutableArray() };
     }
+
+    internal HirModule FreezeSealed(HirFunctionId entry, bool isSession,
+        ImmutableArray<HirSessionDispatch> dispatches,
+        IReadOnlyDictionary<HirNodeId, Msync.Core.Hpir.HpirSessionSnapshot>? snapshots,
+        CompilationTrace? trace)
+    {
+        PrepareScopeSites();
+        return HirSealer.Seal(this, entry, isSession, dispatches, snapshots, trace);
+    }
 }

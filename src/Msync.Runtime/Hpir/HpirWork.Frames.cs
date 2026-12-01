@@ -66,10 +66,11 @@ internal sealed partial class HpirWork
 
     // Drop weak observations before reuse releases their addresses. A dead
     // cell is not a job root; its owning frame still settles the admission.
-    internal (int Process, int FileRead) ForgetUnreachableCells(HpirHeap heap)
+    internal (int Process, int FileRead, int Input) ForgetUnreachableCells(HpirHeap heap)
     {
+        ForgetInputCells(heap);
         List<int>? released = null;
-        int processes = 0, fileReads = 0;
+        int processes = 0, fileReads = 0, inputs = 0;
         foreach (var (id, job) in jobs)
         {
             if (job.Cell != 0 && !heap.IsMarked(job.Cell))
@@ -82,6 +83,7 @@ internal sealed partial class HpirWork
             if (job.Kind == HpirWorkKind.Process && job.Completion.IsCompletedSuccessfully) processes++;
             else if (job.Kind == HpirWorkKind.FileRead && (job.Completion.IsCompletedSuccessfully
                 || job.Observed && job.Completion.IsCompleted)) fileReads++;
+            else if (job.Kind == HpirWorkKind.Input && job.Completion.IsCompleted) inputs++;
             else continue;
             (released ??= []).Add(id);
         }
@@ -91,7 +93,7 @@ internal sealed partial class HpirWork
             jobs[id].Dispose();
             jobs.Remove(id);
         }
-        return (processes, fileReads);
+        return (processes, fileReads, inputs);
     }
 
     internal void SettleFrame(nint frame, nint parent, HpirWorkSite site, RuntimeTimelineScope? trace)

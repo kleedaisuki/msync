@@ -150,9 +150,9 @@ def parser() -> argparse.ArgumentParser:
     )
     result.add_argument(
         "--jit",
-        choices=("auto", "off", "linked", "force"),
+        choices=("auto", "off", "linked", "force", "llvm"),
         default="auto",
-        help="Guest tier policy (linked/force are diagnostics); ambient MSYNC_JIT is not inherited",
+        help="Guest tier policy (llvm selects the LLVM backend); ambient MSYNC_JIT is not inherited",
     )
     result.add_argument(
         "--list",

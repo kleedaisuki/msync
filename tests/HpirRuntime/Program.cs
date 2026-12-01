@@ -5,6 +5,32 @@ using Msync.Runtime.Hpir;
 using static Msync.Core.Hpir.HpirOp;
 using static Msync.Core.Hpir.HpirWidth;
 
+if (args is ["text-bool-test"]) { HpirTextBoolChecks.Run(); return; }
+if (args is ["input-work-test"]) { HpirInputWorkChecks.Run(); return; }
+if (args is ["session-dependency-test"]) { HpirSessionDependencyChecks.Run(); return; }
+if (args is ["session-origin-test"]) { HpirSessionOriginTableChecks.Run(); return; }
+if (args is ["session-reference-test"]) { HpirSessionReferenceChecks.Run(); return; }
+if (args is ["utf8-input-test"]) { Utf8TextInputChecks.Run(); return; }
+if (args is ["future-test"]) { HpirFutureChecks.Run(); return; }
+if (args is ["future-lift-test"]) { HpirFutureLiftChecks.Run(); return; }
+if (args is ["llvm-future-lift-test"]) { HpirFutureLiftChecks.Run(llvm: true); return; }
+if (args is ["process-future-test"]) { HpirProcessFutureChecks.Run(); return; }
+if (args is ["ready-text-test"]) { HpirReadyTextChecks.Run(); return; }
+if (args is ["heap-test"]) { HpirHeapChecks.Run(); return; }
+if (args is ["machine-leaf-test"]) { HpirMachineLeafChecks.Run(); return; }
+if (args is ["numeric-leaf-test"]) { HpirNumericLeafChecks.Run(); return; }
+if (args is ["machine-allocation-test"]) { HpirMachineAllocationChecks.Run(); return; }
+if (args is ["llvm-test"]) { HpirLlvmChecks.Run(); return; }
+if (args is ["ready-scalar-test"]) { HpirReadyScalarChecks.Run(); return; }
+
+HpirReadyTextChecks.Run();
+HpirReadyScalarChecks.Run();
+Utf8TextInputChecks.Run();
+HpirInputWorkChecks.Run();
+HpirTextBoolChecks.Run();
+HpirMachineLeafChecks.Run();
+HpirNumericLeafChecks.Run();
+
 const int depth = 10_000;
 SourceSpan recursiveSite = new("hpir-frame-test.msync", 74, 12);
 HpirProgram program = new(

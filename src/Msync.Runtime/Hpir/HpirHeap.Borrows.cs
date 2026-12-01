@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Msync.Runtime.Hpir;
@@ -10,38 +11,79 @@ internal sealed unsafe partial class HpirHeap
     private long borrowCandidates, borrowMatches;
     private nuint borrowedBase, borrowedExtent;
     private int borrowedIndex;
-    private long borrowCacheHits, borrowAdjacentHits;
+    private long borrowCacheHits, borrowAdjacentHits, borrowAdjacentSlowMarks;
+    // Entries denote validated owners already marked in this collection.
+    private const int BorrowOwnerCacheCapacity = 32;
+    private BorrowOwnerCache borrowOwners;
+    private long borrowOwnerProbes, borrowOwnerHits, borrowOwnerEvictions, borrowOwnerSearches;
+
+    private struct BorrowOwner
+    {
+        internal nuint Base, Extent;
+        internal int Index;
+    }
+
+    [InlineArray(BorrowOwnerCacheCapacity)]
+    private struct BorrowOwnerCache
+    {
+        private BorrowOwner first;
+    }
 
     // Generic by-location values can refer to a heap interior or a caller's stack.
     // Resolve only at collection; no side table is written by allocation or ordinary stores.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool MarkBorrow(nint address)
     {
         if (address == 0) return false;
-        borrowCandidates++;
+        ++borrowCandidates;
         nuint pointer = (nuint)address;
         if (pointer - borrowedBase <= borrowedExtent)
         {
-            borrowMatches++;
-            borrowCacheHits++;
-            return Mark((nint)borrowedBase);
+            ++borrowMatches;
+            ++borrowCacheHits;
+            return false;
         }
-        // Materialized aggregate tracing commonly visits consecutive object bases.
         int next = borrowedIndex + 1;
         if (borrowedBase != 0 && next < slabCount + indexedObjects)
         {
             nuint candidate = pointerIndex[next];
-            nuint extent = ((Block*)candidate - 1)->Size - HeaderBytes;
+            Block* block = (Block*)candidate - 1;
+            nuint header = block->Extent;
+            nuint extent = (header & ~(Alignment - 1)) - HeaderBytes;
             if (pointer - candidate <= extent)
             {
+                if ((header & NoTrace) == 0) return MarkAdjacent(candidate, extent, next);
+                ++borrowMatches;
+                bool marked = (header & Marked) == 0;
+                if (marked) block->Extent = header | Marked;
                 borrowedBase = candidate;
                 borrowedExtent = extent;
                 borrowedIndex = next;
-                borrowMatches++;
-                borrowCacheHits++;
-                borrowAdjacentHits++;
-                return Mark((nint)candidate);
+                ++borrowCacheHits;
+                ++borrowAdjacentHits;
+                return marked;
             }
         }
+        return FindBorrowOwner(pointer);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool MarkAdjacent(nuint candidate, nuint extent, int index)
+    {
+        ++borrowMatches;
+        bool marked = Mark((nint)candidate);
+        borrowedBase = candidate;
+        borrowedExtent = extent;
+        borrowedIndex = index;
+        ++borrowCacheHits;
+        ++borrowAdjacentHits;
+        ++borrowAdjacentSlowMarks;
+        return marked;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool FindBorrowOwner(nuint pointer)
+    {
         if (!objectsIndexed)
         {
             if (!slabsIndexed) IndexSlabs();
@@ -49,16 +91,34 @@ internal sealed unsafe partial class HpirHeap
             IndexObjects();
         }
 
+        // Mix aligned positions to avoid collisions between repeated allocation strides.
+        int slot = (int)(((pointer >> 4) ^ (pointer >> 10)) & (BorrowOwnerCacheCapacity - 1));
+        ref BorrowOwner cached = ref borrowOwners[slot];
+        ++borrowOwnerProbes;
+        if (pointer - cached.Base <= cached.Extent)
+        {
+            borrowedBase = cached.Base;
+            borrowedExtent = cached.Extent;
+            borrowedIndex = cached.Index;
+            ++borrowMatches;
+            ++borrowCacheHits;
+            ++borrowOwnerHits;
+            return false;
+        }
+        ++borrowOwnerSearches;
         int index = Nearest(pointer, slabCount, indexedObjects);
         if (index < slabCount) return false;
         nuint baseAddress = pointerIndex[index];
         // The aligned extent includes padding and one-past, but not the next object's payload.
         if (pointer - baseAddress > ((Block*)baseAddress - 1)->Size - HeaderBytes) return false;
         borrowMatches++;
+        bool markedOwner = Mark((nint)baseAddress);
         borrowedBase = baseAddress;
         borrowedExtent = ((Block*)baseAddress - 1)->Size - HeaderBytes;
         borrowedIndex = index;
-        return Mark((nint)baseAddress);
+        if (cached.Base != 0 && cached.Base != baseAddress) ++borrowOwnerEvictions;
+        cached = new() { Base = borrowedBase, Extent = borrowedExtent, Index = index };
+        return markedOwner;
     }
 
     private void IndexSlabs()
@@ -124,11 +184,13 @@ internal sealed unsafe partial class HpirHeap
 
     private void ResetPointerIndex()
     {
+        if (objectsIndexed) borrowOwners = default;
         slabsIndexed = objectsIndexed = false;
         indexedObjects = 0;
         borrowCandidates = borrowMatches = 0;
         borrowedBase = borrowedExtent = 0;
         borrowedIndex = 0;
-        borrowCacheHits = borrowAdjacentHits = 0;
+        borrowCacheHits = borrowAdjacentHits = borrowAdjacentSlowMarks = 0;
+        borrowOwnerProbes = borrowOwnerHits = borrowOwnerEvictions = borrowOwnerSearches = 0;
     }
 }

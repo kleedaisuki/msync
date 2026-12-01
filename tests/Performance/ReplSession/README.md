@@ -53,13 +53,13 @@ Run only in the shared quiet window: no builds, profilers or concurrent probes.
 `Msync.ReplSession.csproj` references immutable product assemblies and cannot
 build the product. It reproduces the default shell prelude, then runs the same
 fixed/growing source expressions through real `CompilerSession` and
-`ExecutionSession`. Each submission separates compilation, execution, acceptance
+`HpirExecutionSession`. Each submission separates compilation, execution, acceptance
 and optional binding descriptions. `--describe` includes the same accepted-state
 binding/concept queries performed before an interactive prompt.
 
 ```text
 dotnet build tests/Performance/ReplSession/Msync.ReplSession.csproj -c Release -m:1 -nr:false -p:FrozenAssemblies=IMAGE -p:ArtifactsPath=OUTPUT
-DOTNET_TieredCompilation=0 dotnet OUTPUT/bin/Msync.ReplSession/release/msync-repl-session-probe.dll --case growing --submissions 256 --describe --output .temp/repl-tail/component-growing.json
+DOTNET_TieredCompilation=0 dotnet OUTPUT/bin/Msync.ReplSession/release/Msync.HpirPipeline.Tests.dll --case growing --submissions 256 --describe --output .temp/repl-tail/component-growing.json
 ```
 
 Stage probes record Stopwatch time, process-wide allocated-byte counter deltas
@@ -245,3 +245,68 @@ retained under
 Both platforms pass the changed HIR/session-age/shell-REPL acceptance and actual
 source-editor suite in Native candidate run `42869625070`; this latency window
 itself is Linux only. It does not publish or replace a release.
+
+## Accepted structural description index (2026-12-01)
+
+The authoritative Native baseline for this investigation is the **dirty-worktree
+published image**, SHA256
+`f008b9f7e47ca9e7f62836ee0a9b7437dfb429f9dbe188fdacebcd0af67b1f31`,
+not a Git commit. Exact colored PTY checks of eight increments plus setup in
+both fixed/growing sessions each produce ten description-value/type phases,
+ten binding/concept projections and ten flatten phases. Every numbered result
+and exit status passes. There are no same-generation description reuse hits in
+this normal successful-submission workload; caching `EditorSemanticIndex` or its
+final lists would optimize cancelled/repeated prompts, not this main path.
+
+A separate real `CompilePhysical`/`HpirExecutionSession` managed probe performs
+64 accepted submissions and three binding/concept description pairs per
+submission on frozen baseline assemblies. With .NET 10.0.14,
+`DOTNET_TieredCompilation=0` and CPU 6, ages 33–64 give:
+
+| Case | First description median ms | First mean allocated B | Same-generation repeat median ms | Repeat mean allocated B |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed | 0.882 | 273,664 | 0.197 | 88,408 |
+| Growing | 1.606 | 551,392 | 0.451 | 221,606 |
+
+These are mechanism-attribution observations, not Native tail estimates.
+First-call/JIT rows remain in the raw reports and are not replaced. Detailed
+attribution after the next accepted submission shows that callable
+documentation triggers a complete initializer/template-origin scan of 5,707
+historical nodes for fixed and 6,987 for growing. The first projection spends
+139,224 / 350,184 bytes in value projection, 42,048 / 45,680 in type-table
+projection, and 87,752 / 255,752 in final binding presentation.
+
+The changed mechanism reuses **only structural initializer/template-origin
+indexes**. Session acceptance/reconciliation captures the accepted HIR node
+boundary; descriptions extend the prior accepted prefix to that boundary.
+Nodes/edges/template closures are append-only under the current builder
+contract, while speculative editor/failed compiler transactions truncate their
+unpublished suffix. A pending compilation never advances the accepted boundary.
+The original encounter order, initializer overwrites and first template origin
+remain exact. Ordinary editor projections own fresh indexes.
+
+Values, current alias/scope state, type tables, documentation and final semantic
+members are rebuilt from each accepted generation. No shared index retains a
+trace object. The nested `compiler.session.describe.initializers` phase records
+source identity, nodes scanned/reused/accepted and exact cache outcome; value
+projection retains its original total-node counter and adds scanned/reused work.
+The focused `session-description-test` journey exercises pending acceptance,
+rollback, live alias mutation, runtime-failure prefix reconciliation and shadowed
+callable documentation. Raw baseline phase reports, exact native frequency
+traces and probe sources are retained under
+`artifacts/benchmarks/repl-description-structural-index/`.
+
+The combined managed follow-up (candidate Compiler/Hir, common baseline Runtime)
+passes the complete focused description journey. In the same 64-submission
+probe, ages 33–64 first-description allocation falls from **273,664 to 216,880
+B/request (20.75%)** for fixed and **551,392 to 489,774 B/request (11.17%)**
+for growing. Same-generation repeat allocation is exactly unchanged at 88,408
+and 221,606 B/request; final type-table and binding-presentation allocation is
+also exactly unchanged. This localizes the gain to structural indexing rather
+than altered semantic presentation. After the following mutation-only accepted
+submission, detailed telemetry records 20 nodes scanned and 5,687 / 6,967 nodes
+reused, versus the baseline's 5,707 / 6,987-node complete scans. The incremental
+index phase itself allocates zero bytes in that observation. Both cases verify
+all 64 counter results and 192 description pairs. Exact five-assembly identities,
+raw reports and validation logs are retained with the probe artifacts. Native
+end-to-end tail measurement remains a separate coordinated result.

@@ -14,9 +14,7 @@ public static partial class LlvmSimplifyCfg
         trace = trace?.Detail;
         var work = new Work(block.Module!.DataLayout, targetInfo, updater, options ?? new(),
             loopHeaders ?? [], trace, tuning ?? new());
-        return trace is null ? work.Run(block) : trace.MeasureDetailed("optimizer.llvm-simplifycfg.block",
-            (Work: work, Block: block), static state => state.Work.Run(state.Block),
-            attributes: Attributes(block.GetTerminator()), metrics: _ => work.Metrics!);
+        return work.RunBlock(block);
     }
 
     internal sealed partial class Work(LlvmDataLayout layout, LlvmTargetTransformInfo targetInfo,
@@ -32,14 +30,29 @@ public static partial class LlvmSimplifyCfg
         internal readonly LlvmSimplifyCfgTuning Tuning = tuning;
         internal readonly Dictionary<string, ulong>? Metrics = trace is null ? null : [];
         private bool resimplify;
+        private LlvmTransformBuilder? dispatchBuilder;
 
         internal void Count(string key, ulong amount = 1)
         {
             if (Metrics is not null) Metrics[key] = Metrics.GetValueOrDefault(key) + amount;
         }
-        private bool IsLoopHeader(LlvmBasicBlock block) => LoopHeaders.Any(handle => ReferenceEquals(handle.Value, block));
+        private bool IsLoopHeader(LlvmBasicBlock block)
+        {
+            for (int i = 0; i < LoopHeaders.Count; ++i)
+                if (ReferenceEquals(LoopHeaders[i].Value, block)) return true;
+            return false;
+        }
         private bool RequestResimplify() { resimplify = true; Count("resimplifications.requested"); return true; }
-        internal bool Run(LlvmBasicBlock block)
+        internal bool RunBlock(LlvmBasicBlock block)
+        {
+            if (Trace is null) return Run(block);
+            Metrics!.Clear();
+            return Trace.MeasureDetailed("optimizer.llvm-simplifycfg.block",
+                (Work: this, Block: block), static state => state.Work.Run(state.Block),
+                attributes: Attributes(block.GetTerminator()), metrics: _ => Metrics!);
+        }
+
+        private bool Run(LlvmBasicBlock block)
         {
             bool changed = false;
             do { resimplify = false; Count("iterations"); changed |= SimplifyOnce(block); } while (resimplify);
@@ -48,8 +61,7 @@ public static partial class LlvmSimplifyCfg
         private bool SimplifyOnce(LlvmBasicBlock block)
         {
             Count("blocks.visited");
-            if ((!LlvmDominatorTree.Predecessors(block).Any() && block != block.Parent!.BasicBlocks[0]) ||
-                LlvmBasicBlockUtils.GetSinglePredecessor(block) == block)
+            if (HasDeadPredecessors(block))
             {
                 Count("blocks.deleted-unreachable");
                 LlvmBasicBlockUtils.DeleteDeadBlock(block, DominatorUpdater, trace: Trace, metrics: Metrics);
@@ -68,15 +80,33 @@ public static partial class LlvmSimplifyCfg
             if (Options.SpeculateBlocks && block.FirstInstruction is LlvmPhiInstruction { IncomingCount: 2 } phi &&
                 FoldTwoEntryPhi(phi)) return true;
             LlvmInstruction terminator = block.GetTerminator();
-            var builder = new LlvmTransformBuilder(terminator, Metrics) { CurrentSource = terminator.Source };
             return (terminator switch
             {
-                LlvmUncondBrInstruction branch => SimplifyUncondBranch(branch, builder),
-                LlvmCondBrInstruction branch => SimplifyCondBranch(branch, builder),
-                LlvmSwitchInstruction @switch => SimplifySwitch(@switch, builder),
+                LlvmUncondBrInstruction branch => SimplifyUncondBranch(branch, BuilderAt(branch)),
+                LlvmCondBrInstruction branch => SimplifyCondBranch(branch, BuilderAt(branch)),
+                LlvmSwitchInstruction @switch => SimplifySwitch(@switch, BuilderAt(@switch)),
                 LlvmUnreachableInstruction unreachable => SimplifyUnreachable(unreachable),
                 _ => false
             }) | changed;
+        }
+
+        private bool HasDeadPredecessors(LlvmBasicBlock block)
+        {
+            using var edges = LlvmDominatorTree.PredecessorEdges(block, Metrics).GetEnumerator();
+            if (!edges.MoveNext()) return block != block.Parent!.BasicBlocks[0];
+            return edges.Current == block && !edges.MoveNext();
+        }
+
+        private LlvmTransformBuilder BuilderAt(LlvmInstruction instruction)
+        {
+            if (dispatchBuilder is null)
+            {
+                Count("terminator.builders.created");
+                return dispatchBuilder = new(instruction, Metrics);
+            }
+            dispatchBuilder.SetInsertPoint(instruction);
+            Count("terminator.builders.reused");
+            return dispatchBuilder;
         }
         private static LlvmInstruction FirstNonPhi(LlvmBasicBlock block)
         {
@@ -84,12 +114,12 @@ public static partial class LlvmSimplifyCfg
             while (instruction is LlvmPhiInstruction) instruction = instruction.Next!;
             return instruction;
         }
-        private static LlvmBasicBlock? AllPredecessorsSameSource(LlvmBasicBlock block)
+        private LlvmBasicBlock? AllPredecessorsSameSource(LlvmBasicBlock block)
         {
             LlvmBasicBlock? common = null;
-            foreach (LlvmBasicBlock predecessor in LlvmDominatorTree.Predecessors(block))
+            foreach (LlvmBasicBlock predecessor in LlvmDominatorTree.PredecessorEdges(block, Metrics))
             {
-                LlvmBasicBlock? source = LlvmBasicBlockUtils.GetSinglePredecessor(predecessor);
+                LlvmBasicBlock? source = LlvmBasicBlockUtils.GetSinglePredecessor(predecessor, Metrics);
                 if (source is null || common is not null && common != source) return null;
                 common = source;
             }

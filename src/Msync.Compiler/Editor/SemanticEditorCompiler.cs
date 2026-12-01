@@ -25,7 +25,7 @@ internal static class SemanticEditorCompiler
         {
             diagnostic ??= error.Diagnostic;
         }
-        var view = observations.Freeze();
+        var view = observations.Freeze(trace);
         EditorPrefix.Seed? seed = null;
         if (retainPrefix)
         {

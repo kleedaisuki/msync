@@ -40,7 +40,7 @@ public abstract partial class LlvmValue
     }
     public IEnumerable<LlvmUser> Users
     {
-        get { foreach (LlvmUse use in Uses) yield return use.User; }
+        get { foreach (LlvmUse use in UseEdges) yield return use.User; }
     }
     public int GetNumUses()
     {
@@ -90,7 +90,7 @@ public abstract partial class LlvmValue
 
     public bool HasName => Context.ValueNames.ContainsKey(this);
     public ReadOnlyMemory<byte> NameBytes => GetValueName()?.Key ?? ReadOnlyMemory<byte>.Empty;
-    public string Name => Encoding.UTF8.GetString(NameBytes.Span);
+    public string Name => GetValueName()?.Text ?? string.Empty;
     internal LlvmValueName? GetValueName() => Context.ValueNames.GetValueOrDefault(this);
     internal void SetValueName(LlvmValueName? name)
     {

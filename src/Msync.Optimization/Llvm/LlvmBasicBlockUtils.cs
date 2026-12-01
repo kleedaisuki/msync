@@ -11,15 +11,19 @@ namespace Msync.Optimization.Llvm;
 public static partial class LlvmBasicBlockUtils
 {
     public static LlvmBasicBlock? GetSinglePredecessor(LlvmBasicBlock block)
+        => GetSinglePredecessor(block, null);
+    internal static LlvmBasicBlock? GetSinglePredecessor(LlvmBasicBlock block, Dictionary<string, ulong>? metrics)
     {
-        using var predecessors = LlvmDominatorTree.Predecessors(block).GetEnumerator();
+        using var predecessors = LlvmDominatorTree.PredecessorEdges(block, metrics).GetEnumerator();
         if (!predecessors.MoveNext()) return null;
         var predecessor = predecessors.Current;
         return predecessors.MoveNext() ? null : predecessor;
     }
     public static LlvmBasicBlock? GetUniquePredecessor(LlvmBasicBlock block)
+        => GetUniquePredecessor(block, null);
+    internal static LlvmBasicBlock? GetUniquePredecessor(LlvmBasicBlock block, Dictionary<string, ulong>? metrics)
     {
-        using var predecessors = LlvmDominatorTree.Predecessors(block).GetEnumerator();
+        using var predecessors = LlvmDominatorTree.PredecessorEdges(block, metrics).GetEnumerator();
         if (!predecessors.MoveNext()) return null;
         var predecessor = predecessors.Current;
         while (predecessors.MoveNext()) if (!ReferenceEquals(predecessors.Current, predecessor)) return null;

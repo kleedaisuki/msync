@@ -33,6 +33,7 @@ public static partial class LlvmSroa
                 Count("sroa.allocas.unsupported_allocation_form");
                 return default;
             }
+            if (TryDirectPromotion(alloca)) return default;
             var builder = new LlvmTransformBuilder(DL, Metrics);
             builder.SetInsertPoint(alloca);
             builder.DisableGEPCanonicalization();

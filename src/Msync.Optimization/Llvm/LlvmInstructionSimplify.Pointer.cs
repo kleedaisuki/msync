@@ -30,15 +30,26 @@ public static partial class LlvmInstructionSimplify
 
     internal static LlvmValue? SimplifyGepInst(LlvmType sourceType, LlvmValue pointer,
         IReadOnlyList<LlvmValue> indices, LlvmGepNoWrapFlags flags, BinaryQuery q)
+        => SimplifyGepInst<IReadOnlyList<LlvmValue>>(sourceType, pointer, indices, flags, q);
+
+    internal static LlvmValue? SimplifyGepInst<TIndices>(LlvmType sourceType, LlvmValue pointer,
+        TIndices indices, LlvmGepNoWrapFlags flags, BinaryQuery q) where TIndices : IReadOnlyList<LlvmValue>
     {
         Count(q.Metrics, "simplify.gep.queries");
         if (indices.Count == 0) return pointer;
-        LlvmType lastType = LlvmGetElementPtrInstruction.GetIndexedType(sourceType, indices)!;
         LlvmType resultType = LlvmGetElementPtrInstruction.GetReturnType(pointer, indices);
-        if (pointer.Type == resultType && indices.All(IsIntegerZero)) return pointer;
-        if (pointer is LlvmPoisonValue || indices.Any(index => index is LlvmPoisonValue)) return LlvmPoisonValue.Get(resultType);
+        bool allZero = true, poisonIndex = false, scalable = sourceType.IsScalableTy();
+        for (int index = 0; index < indices.Count; ++index)
+        {
+            LlvmValue operand = indices[index];
+            if (allZero) allZero = IsIntegerZero(operand);
+            poisonIndex |= operand is LlvmPoisonValue;
+            scalable |= operand.Type is LlvmScalableVectorType;
+            Count(q.Metrics, "simplify.gep.indices");
+        }
+        if (pointer.Type == resultType && allZero) return pointer;
+        if (pointer is LlvmPoisonValue || poisonIndex) return LlvmPoisonValue.Get(resultType);
         if (q.IsUndef(pointer)) return LlvmUndefValue.Get(resultType);
-        bool scalable = sourceType.IsScalableTy() || indices.Any(index => index.Type is LlvmScalableVectorType);
         if (indices.Count == 1 && !scalable && sourceType.IsSized())
         {
             ulong size = q.Layout.GetTypeAllocSize(sourceType).GetFixedValue();
@@ -48,7 +59,8 @@ public static partial class LlvmInstructionSimplify
                 SimplifyPointerDifferenceIndex(indices[0], pointer, size, resultType, q) is { } difference) return difference;
         }
         if (!scalable && TryGepNegatedPointer(indices[^1], out var pointerOperand, out bool negative) &&
-            q.Layout.GetTypeAllocSize(lastType).GetFixedValue() == 1 && indices.Take(indices.Count - 1).All(IsIntegerZero))
+            q.Layout.GetTypeAllocSize(LlvmGetElementPtrInstruction.GetIndexedType(sourceType, indices)!).GetFixedValue() == 1 &&
+            GepLeadingIndicesAreZero(indices))
         {
             uint width = q.Layout.GetIndexSizeInBits(((LlvmPointerType)pointer.Type).AddressSpace);
             if (q.Layout.GetTypeSizeInBits(indices[^1].Type).GetFixedValue() == width)
@@ -64,12 +76,22 @@ public static partial class LlvmInstructionSimplify
                 }
             }
         }
-        if (pointer is not LlvmConstant constantPointer || indices.Any(index => index is not LlvmConstant)) return null;
-        var constants = indices.Cast<LlvmConstant>().ToArray();
+        if (pointer is not LlvmConstant constantPointer) return null;
+        for (int index = 0; index < indices.Count; ++index)
+            if (indices[index] is not LlvmConstant) return null;
+        var constants = new LlvmConstant[indices.Count];
+        for (int index = 0; index < constants.Length; ++index) constants[index] = (LlvmConstant)indices[index];
         LlvmConstant? expression = LlvmConstantExpr.GetGetElementPtr(q.Layout, sourceType, constantPointer, constants, flags);
         return expression is null
             ? LlvmConstantFolding.ConstantFoldGetElementPtr(sourceType, constantPointer, constants, q.Metrics)
             : LlvmConstantFolding.ConstantFoldConstant(expression, q.Layout, q.Metrics);
+    }
+
+    private static bool GepLeadingIndicesAreZero<TIndices>(TIndices indices) where TIndices : IReadOnlyList<LlvmValue>
+    {
+        for (int index = 0; index + 1 < indices.Count; ++index)
+            if (!IsIntegerZero(indices[index])) return false;
+        return true;
     }
 
     private static LlvmValue? SimplifyPointerDifferenceIndex(LlvmValue index, LlvmValue pointer, ulong elementSize,

@@ -19,6 +19,8 @@ internal sealed partial class SemanticSession(string sourceName, int optimizatio
     private SemanticContext? facts;
     private PendingSubmission? pending;
     private SemanticObservationView? descriptions;
+    private SemanticObservationBuilder.SessionIndex? descriptionIndex;
+    private int descriptionNodes;
     private SemanticSessionSites? acceptedSites;
     private SemanticSessionDispatch dispatches = new();
 
@@ -116,7 +118,8 @@ internal sealed partial class SemanticSession(string sourceName, int optimizatio
     public IReadOnlyList<SemanticMember> DescribeBindings(CompilationTrace? trace = null)
     {
         if (accepted is null || facts is null) return [];
-        descriptions ??= SemanticObservationBuilder.DescribeSession(accepted, facts, trace?.Detail);
+        descriptions ??= SemanticObservationBuilder.DescribeSession(accepted, facts,
+            descriptionIndex ??= new(), descriptionNodes, trace?.Detail);
         EditorSemanticIndex index = new(descriptions, trace: trace?.Detail);
         return trace?.Detail is not { } detail ? index.At(0).Bindings
             : detail.MeasureDetailed("compiler.session.describe.bindings", index, static current => current.At(0).Bindings,
@@ -126,7 +129,8 @@ internal sealed partial class SemanticSession(string sourceName, int optimizatio
     public IReadOnlyList<SemanticMember> DescribeConcepts(CompilationTrace? trace = null)
     {
         if (accepted is null || facts is null) return [];
-        descriptions ??= SemanticObservationBuilder.DescribeSession(accepted, facts, trace?.Detail);
+        descriptions ??= SemanticObservationBuilder.DescribeSession(accepted, facts,
+            descriptionIndex ??= new(), descriptionNodes, trace?.Detail);
         EditorSemanticIndex index = new(descriptions);
         return trace?.Detail is not { } detail ? index.ConceptsAt(0)
             : detail.MeasureDetailed("compiler.session.describe.concepts", index, static current => current.ConceptsAt(0),
@@ -140,10 +144,12 @@ internal sealed partial class SemanticSession(string sourceName, int optimizatio
         dispatches = submission.Dispatches;
         acceptedSites = new(accepted, submission.Layout);
         facts = submission.Facts.QueryFork();
-        RefreshPhysical(submission.Layout, observe, trace);
+        var readyInputs = RefreshPhysical(submission.Layout, observe, trace);
+        lowering.AcceptInputStorage(readyInputs, trace);
         facts.DetachFacts();
         pending = null;
         descriptions = null;
+        descriptionNodes = workspace.Nodes.Count;
     }
 
     public void ReconcileSubmission(Func<int, bool> initialized, Func<int, HpirSessionValue?> observe,
@@ -161,10 +167,12 @@ internal sealed partial class SemanticSession(string sourceName, int optimizatio
         dispatches.Reconcile();
         acceptedSites = new(accepted, submission.Layout);
         facts = submission.Facts.QueryFork();
-        RefreshPhysical(submission.Layout, observe, trace);
+        var readyInputs = RefreshPhysical(submission.Layout, observe, trace);
+        lowering.AcceptInputStorage(readyInputs, trace);
         facts.DetachFacts();
         pending = null;
         descriptions = null;
+        descriptionNodes = workspace.Nodes.Count;
 
         void Admit(string name, HirLocationId location)
         {
@@ -174,23 +182,25 @@ internal sealed partial class SemanticSession(string sourceName, int optimizatio
         }
     }
 
-    private void RefreshPhysical(HirLoweringLayout layout, Func<int, HpirSessionValue?> resolve, CompilationTrace? trace)
+    private IReadOnlySet<int>? RefreshPhysical(HirLoweringLayout layout, Func<int, HpirSessionValue?> resolve, CompilationTrace? trace)
     {
-        if (trace?.Detail is not { } detail) RefreshPhysicalCore(layout, resolve, null);
-        else detail.Run("compiler.session.observe_physical", (owner: this, layout, resolve, detail),
+        if (trace?.Detail is not { } detail) return RefreshPhysicalCore(layout, resolve, null);
+        return detail.Measure("compiler.session.observe_physical", (owner: this, layout, resolve, detail),
             static work => work.owner.RefreshPhysicalCore(work.layout, work.resolve, work.detail));
     }
 
-    private void RefreshPhysicalCore(HirLoweringLayout layout, Func<int, HpirSessionValue?> resolve, CompilationTrace? trace)
+    private IReadOnlySet<int>? RefreshPhysicalCore(HirLoweringLayout layout, Func<int, HpirSessionValue?> resolve, CompilationTrace? trace)
     {
         BoundProgram program = accepted!;
         SemanticContext context = facts!;
         List<(HirLocationId Location, HpirSessionValue Value)>? references = null;
         int scalars = 0, callables = 0, snapshots = 0;
+        HashSet<int>? readyInputs = null;
         foreach (HirLocationId location in program.Exports.Values)
         {
             if (!layout.Locations.TryGetValue(new(program.Entry, location), out int slot)
                 || resolve(slot) is not { } value) continue;
+            if (value.InputReadyStorage) (readyInputs ??= []).Add(slot);
             if (value.Kind is TypeKind.Function or TypeKind.Scope)
                 (references ??= []).Add((location, value));
             else if (value.Kind == TypeKind.Range)
@@ -207,7 +217,7 @@ internal sealed partial class SemanticSession(string sourceName, int optimizatio
         }
         trace?.Metric("scalars", scalars);
         trace?.Metric("range.snapshots", snapshots);
-        if (references is null) return;
+        if (references is null) return readyInputs;
         ScopeRecovery? recovery = null;
         foreach (var (location, observed) in references)
         {
@@ -231,6 +241,7 @@ internal sealed partial class SemanticSession(string sourceName, int optimizatio
         trace?.Metric("callables", callables);
         trace?.Metric("scope.instances", recovery?.Count ?? 0);
         trace?.Metric("scope.fields", recovery?.Fields ?? 0);
+        return readyInputs;
     }
 
     private SemanticValue ReadCallable(HirLoweringLayout layout, SemanticValue hint, HpirSessionValue observed)

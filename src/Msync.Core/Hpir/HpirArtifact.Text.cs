@@ -12,10 +12,32 @@ public static partial class HpirArtifact
     }
 
     private static string ReadText(ImageReader reader)
+        => ReadText(reader, ReadTextLength(reader));
+
+    private static int ReadTextLength(ImageReader reader)
     {
         int length = reader.ReadInt32();
         if (length < 0 || reader.Bounded && (long)length * sizeof(char) > reader.Remaining)
             throw new MsyncException("HPIR text length exceeds remaining data");
+        return length;
+    }
+
+    private static string ReadSourceIdentity(ImageReader reader)
+    {
+        int length = ReadTextLength(reader);
+        if (length > 256)
+        {
+            string value = ReadText(reader, length);
+            reader.ObserveSourceIdentity(length, reused: false);
+            return value;
+        }
+        Span<char> text = stackalloc char[length];
+        ReadTextInto(reader, text);
+        return reader.SourceIdentity(text);
+    }
+
+    private static string ReadText(ImageReader reader, int length)
+    {
         if (length == 0) return "";
         if (reader.Bounded) return string.Create(length, reader, static (span, input) => ReadTextInto(input, span));
 

@@ -32,9 +32,11 @@ internal static class Word32
 
     internal static bool TryOperand(double value, out uint word)
     {
-        if (value >= 0 && value <= uint.MaxValue && value == Math.Truncate(value))
+        // The round trip admits exactly the Number values represented by UInt32.
+        uint converted = unchecked((uint)value);
+        if (value == converted)
         {
-            word = (uint)value;
+            word = converted;
             return true;
         }
         word = 0;
@@ -53,13 +55,23 @@ internal static class Word32
     internal static uint RightOperand(NumericIntrinsic operation, uint value) =>
         !CountOperation(operation) || value <= 31 ? value : throw InvalidCount();
 
+    internal static bool TryRightOperand(NumericIntrinsic operation, double value, out uint word)
+    {
+        if (operation is NumericIntrinsic.And or NumericIntrinsic.Or or NumericIntrinsic.Xor)
+            return TryOperand(value, out word);
+        if (CountOperation(operation)) return TryCount(value, out word);
+        word = 0;
+        return true;
+    }
+
     private static bool CountOperation(NumericIntrinsic operation) => operation is NumericIntrinsic.ShiftLeft
         or NumericIntrinsic.ShiftRight or NumericIntrinsic.ShiftRightSigned or NumericIntrinsic.RotateLeft
         or NumericIntrinsic.RotateRight;
 
     // The host masks shift counts. The guest rejects out-of-range counts instead.
-    private static uint Count(double value) => value >= 0 && value <= 31 && value == Math.Truncate(value)
-        ? (uint)value : throw InvalidCount();
+    private static uint Count(double value) => TryCount(value, out uint word) ? word : throw InvalidCount();
+
+    private static bool TryCount(double value, out uint word) => TryOperand(value, out word) && word <= 31;
 
     private static MsyncException InvalidCount() => new("Word32 shift count must be an exact integer from 0 through 31.");
 }

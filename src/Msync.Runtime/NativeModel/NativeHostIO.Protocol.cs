@@ -15,7 +15,38 @@ internal static class NativeTransferProtocol
     private sealed class ArchiveStreamException(IOException inner)
         : IOException("The archive payload could not be completed on its native channel.", inner);
 
+    internal sealed class ArchiveTimestamps
+    {
+        internal NativeTimestamp? Modified;
+    }
+
+    private static async ValueTask WriteArchiveTimestampAsync(TarWriter writer, NativeTimestamp modified,
+        ArchiveTimestamps timestamps, CancellationToken token, RuntimeTimeline? timeline, RuntimeTimelineScope? entry)
+    {
+        token.ThrowIfCancellationRequested();
+        bool reused = timestamps.Modified == modified;
+        entry?.SetMetric("archive.mtime.global_reused", reused ? 1 : 0);
+        if (reused) return;
+        using var trace = timeline?.Begin("transport.archive.mtime");
+        try
+        {
+            string value = modified.Pax;
+            trace?.SetAttribute("archive.mtime", value);
+            await writer.WriteEntryAsync(new PaxGlobalExtendedAttributesTarEntry([KeyValuePair.Create("mtime", value)]), token);
+            timestamps.Modified = modified;
+            entry?.SetMetric("archive.mtime.global_updates", 1);
+            trace?.SetMetric("archive.header_bytes", 1024);
+        }
+        catch (Exception error)
+        {
+            trace?.Fail(error);
+            if (error is IOException io) throw new ArchiveStreamException(io);
+            throw;
+        }
+    }
+
     private static async Task WriteArchiveNodeAsync(TarWriter writer, string source, string name, CancellationToken cancellationToken,
+        ArchiveTimestamps timestamps,
         PlannedTransferKind kind = PlannedTransferKind.GenericCopy, RuntimeTimeline? timeline = null)
     {
         using var activity = timeline?.Begin("transport.archive.write_entry");
@@ -28,8 +59,7 @@ internal static class NativeTransferProtocol
             bool link = kind == PlannedTransferKind.CopyLink || kind == PlannedTransferKind.GenericCopy && metadata.IsLink;
             TarEntryType type = link ? TarEntryType.SymbolicLink : directory ? TarEntryType.Directory : TarEntryType.RegularFile;
             activity?.SetAttribute("archive.kind", type.ToString());
-            try { await writer.WriteEntryAsync(new PaxGlobalExtendedAttributesTarEntry([KeyValuePair.Create("mtime", metadata.Modified.Pax)]), cancellationToken); }
-            catch (IOException error) { throw new ArchiveStreamException(error); }
+            await WriteArchiveTimestampAsync(writer, metadata.Modified, timestamps, cancellationToken, timeline, activity);
             // .NET 10 rewrites local PAX mtime through 100ns DateTimeOffset. A standard
             // global PAX timestamp plus a GNU member retains the native decimal value.
             GnuTarEntry entry = new(type, name) { ModificationTime = DateTimeOffset.UnixEpoch };
@@ -64,7 +94,7 @@ internal static class NativeTransferProtocol
             catch (IOException error) { throw new ArchiveStreamException(error); }
             if (!directory || link) return;
             foreach (string child in Directory.EnumerateFileSystemEntries(source).Order(TextSemantics.Ordinal))
-                await WriteArchiveNodeAsync(writer, child, name + "/" + Path.GetFileName(child), cancellationToken, timeline: timeline);
+                await WriteArchiveNodeAsync(writer, child, name + "/" + Path.GetFileName(child), cancellationToken, timestamps, timeline: timeline);
         }
         catch (Exception error) { activity?.Fail(error); throw; }
     }
@@ -502,8 +532,9 @@ internal static class NativeTransferProtocol
             ? "\nset -- \"$destination_raw\" \"$selection_mode\" \"$@\"\n" + CohortInstallScript
             : receipt ? WithArchiveReceipt(SelectionArchive) : SelectionArchive);
     internal static Task NativeWriteArchiveNodeAsync(TarWriter writer, string source, string name,
-        CancellationToken token, RuntimeTimeline? timeline, PlannedTransferKind kind = PlannedTransferKind.GenericCopy) =>
-        WriteArchiveNodeAsync(writer, source, name, token, kind, timeline);
+        CancellationToken token, RuntimeTimeline? timeline, PlannedTransferKind kind = PlannedTransferKind.GenericCopy,
+        ArchiveTimestamps? timestamps = null) =>
+        WriteArchiveNodeAsync(writer, source, name, token, timestamps ?? new(), kind, timeline);
     internal static void NativeRestoreArchiveNames(TarEntry entry) => RestoreArchiveNames(entry);
     internal static void NativeApplyArchiveMetadata(TarEntry entry, string destination) => ApplyArchiveMetadata(entry, destination);
     internal static void NativeCreateArchiveLink(string destination, string link, TarEntry entry) => CreateArchiveLink(destination, link, entry);

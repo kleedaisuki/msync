@@ -12,6 +12,11 @@ public static partial class LlvmBasicBlockUtils
     public static bool EliminateDuplicatePHINodes(LlvmBasicBlock block, CompilationTrace? trace = null,
         Dictionary<string, ulong>? metrics = null)
     {
+        if (block.FirstInstruction is not LlvmPhiInstruction { Next: LlvmPhiInstruction })
+        {
+            Count(trace, metrics, "cfg.phicse.scratch_deferred");
+            return false;
+        }
         HashSet<LlvmPhiInstruction> removed = [];
         bool changed = EliminateDuplicatePHINodes(block, removed, trace, metrics);
         foreach (var phi in removed) phi.EraseFromParent();

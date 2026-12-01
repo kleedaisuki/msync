@@ -12,34 +12,57 @@ public static partial class LlvmSimplifyCfg
     {
         private bool SinkCommonCodeFromPredecessors(LlvmBasicBlock block)
         {
-            var sinker = new CommonCodeSinker(this, block);
-            return Trace is null ? sinker.Run() : Trace.MeasureDetailed("optimizer.llvm-simplifycfg.sink-common-code",
-                sinker, static state => state.Run(), attributes: Attributes(block.GetTerminator()), metrics: _ => sinker.Metrics!);
+            if (Trace is null) return SinkCommonCodeCore(block, null);
+            Dictionary<string, ulong> metrics = [];
+            return Trace.MeasureDetailed("optimizer.llvm-simplifycfg.sink-common-code",
+                (Owner: this, Block: block, Metrics: metrics),
+                static state => state.Owner.SinkCommonCodeCore(state.Block, state.Metrics),
+                attributes: Attributes(block.GetTerminator()), metrics: _ => metrics);
         }
 
-        private sealed class CommonCodeSinker(Work owner, LlvmBasicBlock block)
+        private bool SinkCommonCodeCore(LlvmBasicBlock block, Dictionary<string, ulong>? metrics)
+        {
+            LlvmBasicBlock? first = null;
+            List<LlvmBasicBlock>? predecessors = null;
+            bool otherPredecessors = false;
+            foreach (var predecessor in LlvmDominatorTree.PredecessorEdges(block, Metrics))
+            {
+                CountSink("sink.predecessor", metrics);
+                if (predecessor.GetTerminator() is not LlvmUncondBrInstruction)
+                { otherPredecessors = true; continue; }
+                if (first is null) { first = predecessor; continue; }
+                (predecessors ??= [first]).Add(predecessor);
+            }
+            if (metrics is not null)
+                metrics["sink.unconditional_predecessors"] = (ulong)(predecessors?.Count ?? (first is null ? 0 : 1));
+            if (predecessors is null)
+            {
+                CountSink("sink.reject.too-few-unconditional-predecessors", metrics);
+                CountSink("sink.scratch.deferred", metrics);
+                return false;
+            }
+            CountSink("sink.scratch.created", metrics);
+            return new CommonCodeSinker(this, block, predecessors, otherPredecessors, metrics).Run();
+        }
+
+        private void CountSink(string name, Dictionary<string, ulong>? metrics)
+        {
+            if (metrics is null) return;
+            Count(name);
+            metrics[name] = metrics.GetValueOrDefault(name) + 1;
+        }
+
+        private sealed class CommonCodeSinker(Work owner, LlvmBasicBlock block,
+            List<LlvmBasicBlock> predecessors, bool otherPredecessors, Dictionary<string, ulong>? metrics)
         {
             private CompilationTrace? Trace => owner.Trace;
-            internal readonly Dictionary<string, ulong>? Metrics = owner.Trace is null ? null : [];
+            private readonly Dictionary<string, ulong>? Metrics = metrics;
             private readonly Dictionary<LlvmUse, List<LlvmValue>> phiOperands = new(ReferenceEqualityComparer.Instance);
-            private void Count(string name)
-            {
-                owner.Count(name);
-                if (Metrics is not null) Metrics[name] = Metrics.GetValueOrDefault(name) + 1;
-            }
+            private void Count(string name) => owner.CountSink(name, Metrics);
             private bool Reject(string reason) { if (Metrics is not null) Count("sink.reject." + reason); return false; }
 
             internal bool Run()
             {
-                List<LlvmBasicBlock> predecessors = [];
-                bool otherPredecessors = false;
-                foreach (var predecessor in LlvmDominatorTree.Predecessors(block))
-                {
-                    Count("sink.predecessor");
-                    if (predecessor.GetTerminator() is LlvmUncondBrInstruction) predecessors.Add(predecessor);
-                    else otherPredecessors = true;
-                }
-                if (predecessors.Count < 2) return Reject("too-few-unconditional-predecessors");
                 foreach (var phi in SinkPhis(block))
                 {
                     var values = new List<LlvmValue>(predecessors.Count);
@@ -51,7 +74,8 @@ public static partial class LlvmSimplifyCfg
                 HashSet<LlvmValue> toSink = new(ReferenceEqualityComparer.Instance);
                 while (cursor.Valid && CanSink(cursor.Current))
                 {
-                    var current = cursor.Current.ToArray(); candidates.Add(current);
+                    // Advancing replaces the cursor row, so candidates can retain it.
+                    var current = cursor.Current; candidates.Add(current);
                     foreach (var instruction in current) toSink.Add(instruction);
                     Count("sink.candidate_group"); cursor.Previous();
                 }
@@ -236,7 +260,12 @@ public static partial class LlvmSimplifyCfg
     {
         internal LlvmInstruction[] Current { get; private set; } = blocks.Select(block => block.GetTerminator().Previous!).ToArray();
         internal bool Valid => Current.All(instruction => instruction is not null);
-        internal void Previous() => Current = Current.Select(instruction => instruction.Previous!).ToArray();
+        internal void Previous()
+        {
+            var previous = new LlvmInstruction[Current.Length];
+            for (int index = 0; index < previous.Length; ++index) previous[index] = Current[index].Previous!;
+            Current = previous;
+        }
     }
     private static bool SinkFollowedByUnreachable(LlvmBasicBlock block)
     {

@@ -25,7 +25,7 @@ public static partial class LlvmHpirLowerer
                     Add(new(HpirOp.Jump), source);
                     return;
                 case LlvmCondBrInstruction branch:
-                    int condition = Location(branch.Condition);
+                    int condition = ObserveCondition(branch, branch.Condition);
                     branches.Add(new(code.Count, block, branch.GetSuccessor(0), branch.GetSuccessor(1)));
                     Add(new(HpirOp.Branch, A: condition), source);
                     return;
@@ -74,8 +74,8 @@ public static partial class LlvmHpirLowerer
                 case LlvmExtractValueInstruction extract:
                     Extract(extract);
                     return;
-                case LlvmFreezeInstruction freeze when !Aggregate(freeze.Type):
-                    Alias(freeze, Location(freeze.Operand));
+                case LlvmFreezeInstruction freeze when TextCell(freeze) || !Aggregate(freeze.Type):
+                    Alias(freeze, TextCell(freeze) ? TextAddress(freeze, freeze.Operand) : Location(freeze.Operand));
                     ForwardTextTag(freeze, freeze.Operand);
                     return;
                 case LlvmBinaryOperator binary:
@@ -162,11 +162,22 @@ public static partial class LlvmHpirLowerer
             if (to != from) Add(new(CopyOp(width), to, from), source);
         }
 
+        private int conditionDemands;
+
+        private int ObserveCondition(LlvmInstruction site, LlvmValue value)
+        {
+            if (!FutureCell(value)) return Location(value);
+            int ready = Reserve(1, 1);
+            Demand(site, value, ready);
+            ++conditionDemands;
+            return ready;
+        }
+
         private void Select(LlvmSelectInstruction select)
         {
             var leaves = geometry.Leaves(select.Type);
             if (leaves.Length == 0) return;
-            int condition = Location(select.Condition);
+            int condition = ObserveCondition(select, select.Condition);
             int branch = code.Count;
             Add(new(HpirOp.Branch, A: condition, B: branch + 1), select.Source);
             SelectArm(select, select.TrueValue, leaves);
@@ -180,6 +191,11 @@ public static partial class LlvmHpirLowerer
         private void SelectArm(LlvmSelectInstruction select, LlvmValue arm, Geometry.Leaf[] leaves)
         {
             ForwardTextTag(select, arm);
+            if (TextCell(select))
+            {
+                Copy(HpirWidth.U64, Location(select), TextAddress(select, arm), select.Source);
+                return;
+            }
             if (FutureCell(select))
             {
                 var moves = new List<Move>(2);

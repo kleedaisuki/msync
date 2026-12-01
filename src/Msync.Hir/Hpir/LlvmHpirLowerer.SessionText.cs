@@ -11,7 +11,10 @@ public static partial class LlvmHpirLowerer
         private IReadOnlySet<int>? inheritedTextSlots;
         private HashSet<int>? newTextSlots;
         private HashSet<LlvmValue>? storedText;
-        private HashSet<LlvmValue>? retainableText;
+        private Dictionary<int, LlvmSessionCellInfo>? sessionTextCells;
+        private HashSet<int>? linkedTextSlots;
+        private readonly HashSet<int> sessionTextLayouts = [];
+        private readonly HashSet<LlvmArgument> linkedTextCaptures = [];
         private bool? hasFileOutput;
 
         internal bool HasStoredText => storedText is { Count: > 0 };
@@ -24,7 +27,19 @@ public static partial class LlvmHpirLowerer
 
         internal bool StoredTextAddress(LlvmValue pointer) =>
             (newTextSlots is not null || inheritedTextSlots is { Count: > 0 })
-            && SessionStringCell(pointer) is { } cell && IsTextSlot(cell.Slot);
+            && SessionTextCell(pointer) is { } cell && IsTextSlot(cell.Slot);
+
+        internal int? StoredTextOffset(LlvmValue pointer, SourceSpan? source = null)
+        {
+            if (StoredTextAddress(pointer)) return SessionTextCell(pointer)!.Value.Union?.PointerOffset ?? 0;
+            while (pointer is LlvmGetElementPtrInstruction { HasAllZeroIndices: true } gep) pointer = gep.PointerOperand;
+            if (pointer is not LlvmArgument argument || !graph.TextCaptureFields.TryGetValue(argument, out var fields)
+                || !fields.Any(field => sessionTextLayouts.Contains(field.Layout))) return null;
+            int offset = TextFieldPayload(fields[0].Layout, fields[0].Ordinal);
+            if (!fields.All(field => TextFieldPayload(field.Layout, field.Ordinal) == offset))
+                throw new MsyncException("Captured Text requires one physical payload address.", source) { DiagnosticCode = "E0400" };
+            return offset;
+        }
 
         private bool IsTextSlot(int slot) =>
             inheritedTextSlots?.Contains(slot) == true || newTextSlots?.Contains(slot) == true;
@@ -35,64 +50,37 @@ public static partial class LlvmHpirLowerer
         {
             if (graph.SessionGeneration is not { } session) return;
             inheritedTextSlots = session.HpirLayouts?.TextSlots;
-            var sources = graph.NativeCalls.Where(pair => pair.Value is "process.stdout" or "process.stderr").ToArray();
-            if (sources.Length == 0 && !HasFileText && inheritedTextSlots is not { Count: > 0 }) return;
-            var cells = graph.SessionCells.Where(cell => graph.Types[cell.Type].Kind == TypeKind.String && !cell.Aliased)
+            sessionTextCells = graph.SessionCells.Where(cell =>
+                graph.Types[cell.Type].Kind is TypeKind.String or (TypeKind.String | TypeKind.Null) && !cell.Aliased)
                 .ToDictionary(cell => cell.Slot);
-            HashSet<int> linked = [];
-            retainableText = [];
-            Queue<LlvmValue> queue = new();
-            foreach (var (slot, cell) in cells)
-                if (IsTextSlot(slot)) Link(cell, null);
-            foreach (var (target, _) in sources)
-                foreach (var user in target.Users)
-                    if (user is LlvmCallInstruction call && ReferenceEquals(call.CalledFunction, target)) Enqueue(call);
-            int reads = 0;
-            if (HasFileText)
-                foreach (var function in entries.Keys)
-                foreach (var block in function.BasicBlocks)
-                foreach (var instruction in block.Instructions)
-                    if (instruction is LlvmFileInInst { Format: LlvmFileInFormat.Text } input)
-                    {
-                        Enqueue(input);
-                        ++reads;
-                    }
-            while (queue.TryDequeue(out var value))
-            {
-                foreach (var user in value.Users)
-                {
-                    if (user is LlvmStoreInstruction store && store.ValueOperand == value
-                        && SessionStringCell(store.PointerOperand) is { } cell)
-                    {
-                        if (!cells[cell.Slot].Captured || value is not LlvmFileInInst)
-                            Link(cells[cell.Slot], store.Source);
-                    }
-                    else if (user is LlvmCallInstruction narrow && NarrowsText(narrow))
-                    {
-                        if (StoredText(value)) (storedText ??= []).Add(narrow);
-                        Enqueue(narrow);
-                    }
-                }
-            }
-            trace?.Metric("session.text.effect_producers", sources.Length);
-            trace?.Metric("session.text.file_read_producers", reads);
-            trace?.Metric("session.text.slots_linked", linked.Count);
-            trace?.Metric("session.text.stored_operands", storedText?.Count ?? 0);
+            foreach (var (slot, cell) in sessionTextCells)
+                if (IsTextSlot(slot)) _ = LinkSessionText(cell, null);
+        }
 
-            void Link(LlvmSessionCellInfo cell, SourceSpan? source)
-            {
-                if (!linked.Add(cell.Slot)) return;
-                if (cell.Captured)
-                    throw new MsyncException("Stored Text completion cannot yet cross an existing closure capture.", source);
-                if (!IsTextSlot(cell.Slot))
-                    (newTextSlots ??= inheritedTextSlots is null ? [] : new(inheritedTextSlots)).Add(cell.Slot);
-                LinkAddress(cell.Global);
-            }
+        internal IEnumerable<LlvmLoadInstruction> LinkSessionTextStore(LlvmStoreInstruction store)
+        {
+            if (sessionTextCells is null || SessionTextCell(store.PointerOperand) is not { } cell
+                || !sessionTextCells.TryGetValue(cell.Slot, out var binding)
+                || binding.Captured && store.ValueOperand is LlvmFileInInst) return [];
+            return LinkSessionText(binding, store.Source);
+        }
+
+        private List<LlvmLoadInstruction> LinkSessionText(LlvmSessionCellInfo cell, SourceSpan? source)
+        {
+            List<LlvmLoadInstruction> loads = [];
+            if (!(linkedTextSlots ??= []).Add(cell.Slot)) return loads;
+            sessionTextLayouts.Add(cell.Layout);
+            if (!IsTextSlot(cell.Slot))
+                (newTextSlots ??= inheritedTextSlots is null ? [] : new(inheritedTextSlots)).Add(cell.Slot);
+            LinkAddress(cell.Global);
+            foreach (var (argument, fields) in graph.TextCaptureFields)
+                if (fields.Any(field => sessionTextLayouts.Contains(field.Layout)) && linkedTextCaptures.Add(argument))
+                    LinkAddress(argument);
+            return loads;
 
             void LinkAddress(LlvmValue pointer)
             {
                 foreach (var user in pointer.Users)
-                {
                     switch (user)
                     {
                         case LlvmGetElementPtrInstruction { HasAllZeroIndices: true } gep when gep.PointerOperand == pointer:
@@ -100,25 +88,35 @@ public static partial class LlvmHpirLowerer
                             break;
                         case LlvmLoadInstruction load when load.PointerOperand == pointer:
                             (storedText ??= []).Add(load);
-                            Enqueue(load);
+                            loads.Add(load);
                             break;
                         case LlvmStoreInstruction store when store.PointerOperand == pointer:
                             break;
+                        case LlvmStoreInstruction store when cell.Captured && store.ValueOperand == pointer:
+                            break;
+                        case LlvmCallInstruction call when call.CalledFunction is { IsDeclaration: false } target
+                            && call.Arguments.Select((value, index) => (value, index)).Where(use => use.value == pointer)
+                                .All(use => graph.TextCaptureFields.ContainsKey(target.Arguments[use.index])):
+                            break;
                         default:
                             throw new MsyncException("Stored Text completion cannot yet cross a captured address boundary.",
-                                (user as LlvmInstruction)?.Source);
+                                (user as LlvmInstruction)?.Source) { DiagnosticCode = "E0400" };
                     }
-                }
-            }
-
-            void Enqueue(LlvmValue value)
-            {
-                if (retainableText.Add(value)) queue.Enqueue(value);
             }
         }
 
-        private HpirSessionCell? SessionStringCell(LlvmValue pointer)
-            => CanonicalCell(pointer) is { Kind: TypeKind.String } cell ? cell : null;
+        internal void ReportSessionText(CompilationTrace? trace)
+        {
+            if (graph.SessionGeneration is null) return;
+            trace?.Metric("session.text.effect_producers", graph.NativeCalls.Count(pair =>
+                pair.Value is "process.stdout" or "process.stderr" or "io.read_line" or "io.read_stdin"));
+            trace?.Metric("session.text.slots_linked", linkedTextSlots?.Count ?? 0);
+            trace?.Metric("session.text.stored_operands", storedText?.Count ?? 0);
+            trace?.Metric("session.text.capture_arguments", linkedTextCaptures.Count);
+        }
+
+        private HpirSessionCell? SessionTextCell(LlvmValue pointer) => CanonicalCell(pointer) is
+            { Kind: TypeKind.String or (TypeKind.String | TypeKind.Null) } cell ? cell : null;
 
         private HpirSessionCell? CanonicalCell(LlvmValue pointer)
         {
@@ -160,34 +158,27 @@ public static partial class LlvmHpirLowerer
 
         internal bool ReadySessionTextStore(LlvmStoreInstruction store) =>
             IsPersistentSession && StringValue(store.ValueOperand)
-            && (!StoredTextAddress(store.PointerOperand) || retainableText?.Contains(store.ValueOperand) != true);
-
-        internal HpirSessionUnion? PromptInputStore(LlvmStoreInstruction store) =>
-            IsPersistentSession && store.ValueOperand is LlvmCallInstruction { CalledFunction: { } target }
-                && StandardTextTarget(target) == HpirService.ReadLineText
-                && CanonicalCell(store.PointerOperand) is { Kind: TypeKind.String | TypeKind.Null, Union: { } union }
-                ? union : null;
+            && (!StoredTextAddress(store.PointerOperand) || forwardedText?.Contains(store.ValueOperand) != true);
 
         internal int ReadyTextLayoutTest() => PhysicalLayoutImport(TextLayout());
     }
 
     private sealed partial class Body
     {
-        private int storedTextDemands, promptInputStores;
+        private int storedTextDemands, sessionTextStores, nullableSessionTextStores;
 
-        private bool TryStorePromptInput(LlvmStoreInstruction store)
+        private bool TryStoreSessionText(LlvmStoreInstruction store)
         {
-            if (geometry.PromptInputStore(store) is not { } union) return false;
-            // The next REPL command and io.read_line share the same input owner.
-            int text = ObserveText(store, store.ValueOperand);
-            int tag = Memory(store.PointerOperand), zero = FormatImmediate(store, 0), eof = Reserve(1, 1);
-            Add(new(HpirOp.ConstU8, tag, Immediate: Tag(TypeKind.String)), store.Source);
-            Add(new(HpirOp.EqU64, eof, text, zero), store.Source);
-            int tested = CursorBranch(eof, store.Source);
-            Add(new(HpirOp.ConstU8, tag, Immediate: Tag(TypeKind.Null)), store.Source);
-            LinkCursorBranch(tested, tested + 1, code.Count);
-            Copy(HpirWidth.U64, Memory(store.PointerOperand, union.PointerOffset, store), text, store.Source);
-            ++promptInputStores;
+            if (geometry.StoredTextOffset(store.PointerOperand, store.Source) is not { } offset) return false;
+            LlvmValue value = store.ValueOperand;
+            int input = TextCell(value) || !Aggregate(value.Type) ? Location(value) : LeafLocation(value, offset);
+            Copy(HpirWidth.U64, Memory(store.PointerOperand, offset, store), input, store.Source);
+            if (geometry.Union(value.Type) != TypeKind.Never)
+            {
+                Add(new(HpirOp.ConstU8, Memory(store.PointerOperand), Immediate: Tag(TypeKind.String)), store.Source);
+                ++nullableSessionTextStores;
+            }
+            ++sessionTextStores;
             return true;
         }
 

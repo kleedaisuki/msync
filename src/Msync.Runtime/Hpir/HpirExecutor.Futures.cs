@@ -14,6 +14,16 @@ internal static unsafe partial class HpirExecutor
         int pc, HpirImport import, IReadOnlyList<int> arguments, byte* frame, int destination,
         ExecutionOptions? options, CancellationToken token, HpirPathAnchors anchors)
     {
+        if (import.Service == HpirService.FutureDemand)
+        {
+            nint pointer = Read<nint>(frame, arguments[0]);
+            if (TryDemandReady(import.Result, pointer, frame, destination, arguments))
+            {
+                counts?.FutureDemand(ready: true);
+                return;
+            }
+            counts?.FutureDemand(ready: false);
+        }
         var site = new HpirWorkSite(options?.Timeline, diagnostics.Source(active->Function, pc), active->Function, pc);
         switch (import.Service)
         {
@@ -45,6 +55,28 @@ internal static unsafe partial class HpirExecutor
         }
     }
 
+    private static bool TryDemandReady(HpirWidth width, nint pointer, byte* frame, int destination,
+        IReadOnlyList<int> arguments)
+    {
+        if (pointer == 0)
+        {
+            if (width == HpirWidth.U64) Write(frame, destination, Read<ulong>(frame, arguments[1]));
+            else Write(frame, destination, Read<byte>(frame, arguments[1]));
+            return true;
+        }
+        if (width == HpirWidth.U64 && HpirFuture.TryReady<ulong>(pointer, out ulong number))
+        {
+            Write(frame, destination, number);
+            return true;
+        }
+        if (width == HpirWidth.U8 && HpirFuture.TryReady<byte>(pointer, out byte boolean))
+        {
+            Write(frame, destination, boolean);
+            return true;
+        }
+        return false;
+    }
+
     private static void DemandFuture(HpirWidth width, byte* frame, int destination, IReadOnlyList<int> arguments,
         HpirWork? owner, HpirWorkSite site, CancellationToken token, HpirTextDemandContext text)
     {
@@ -72,6 +104,7 @@ internal static unsafe partial class HpirExecutor
             var right = arity == 1 ? default : FutureInput<double>(frame, arguments, rightMode, ref index);
             if (left.Pending == 0 && right.Pending == 0)
             {
+                counts?.FutureLiftRaw();
                 if (scalar == HpirWidth.U64) Unsafe.WriteUnaligned((void*)readyOutput, HpirFuture.EvaluateNumber(operation, left.Value, right.Value));
                 else Unsafe.WriteUnaligned((void*)readyOutput, HpirFuture.EvaluateComparison(operation, left.Value, right.Value));
                 pointer = 0;
@@ -81,6 +114,7 @@ internal static unsafe partial class HpirExecutor
                 pointer = Allocate(program, ref heap, active, pc, layout, 1, diagnostics, counts, clear: false);
                 if (scalar == HpirWidth.U64) HpirFuture.LiftNumber(pointer, operation, left, right, site);
                 else HpirFuture.LiftComparison(pointer, operation, left, right, site);
+                counts?.FutureLiftPublished(1, (left.Pending == 0 ? 0UL : 1UL) + (right.Pending == 0 ? 0UL : 1UL));
             }
         }
         else
@@ -89,6 +123,7 @@ internal static unsafe partial class HpirExecutor
             var right = arity == 1 ? default : FutureInput<byte>(frame, arguments, rightMode, ref index);
             if (left.Pending == 0 && right.Pending == 0)
             {
+                counts?.FutureLiftRaw();
                 Unsafe.WriteUnaligned((void*)readyOutput, HpirFuture.EvaluateBool(operation, left.Value, right.Value));
                 pointer = 0;
             }
@@ -96,6 +131,7 @@ internal static unsafe partial class HpirExecutor
             {
                 pointer = Allocate(program, ref heap, active, pc, layout, 1, diagnostics, counts, clear: false);
                 HpirFuture.LiftBool(pointer, operation, left, right, site);
+                counts?.FutureLiftPublished(1, (left.Pending == 0 ? 0UL : 1UL) + (right.Pending == 0 ? 0UL : 1UL));
             }
         }
         Write(frame, destination, pointer);

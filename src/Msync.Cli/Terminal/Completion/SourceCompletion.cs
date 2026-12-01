@@ -17,17 +17,19 @@ internal static class SourceCompletion
     private static readonly string[] WordBoundaries = ["and", "or", "is", "not", "in", "else", "if", "fn", "object", "let", "match", "for", "exists", "return", "break", "continue", "loop", "native", "concept", "type", "typename", "as"];
 
     public static SourceCompletionContext? Find(string text, int caret, bool includeBarePaths = false,
-        NativePath? receiverPath = null, bool unknownPathReceiver = false, NativeConnection? physicalEndpoint = null, bool unknownPhysicalOwner = false, IReadOnlySet<string>? boundNames = null, string? sourceFile = null)
+        NativePath? receiverPath = null, bool unknownPathReceiver = false, NativeConnection? physicalEndpoint = null, bool unknownPhysicalOwner = false, IReadOnlySet<string>? boundNames = null, string? sourceFile = null,
+        EditorLexeme[]? literals = null, TelemetrySpan? trace = null)
     {
-        int start = 0;
         bool quoted = false;
-        var literals = EditorLexemes.Scan(text).Where(lexeme => lexeme.Kind is EditorLexemeKind.Comment
-            or EditorLexemeKind.String or EditorLexemeKind.Regex).ToDictionary(lexeme => lexeme.Span.Start);
-        for (int index = 0; index < caret; index++)
+        literals ??= CompletionLiterals.From(EditorLexemes.Scan(text));
+        int start = CompletionLiterals.ScanStart(text, caret, literals, out int literalIndex);
+        trace?.SetMetric("completion.path_scan_prefix_omitted", start);
+        for (int index = start; index < caret; index++)
         {
             char character = text[index];
-            if (literals.TryGetValue(index, out var literal))
+            if (literalIndex < literals.Length && literals[literalIndex].Span.Start == index)
             {
+                EditorLexeme literal = literals[literalIndex++];
                 if (literal.Kind is EditorLexemeKind.Comment or EditorLexemeKind.Regex)
                 {
                     if (caret <= literal.Span.End) return null;

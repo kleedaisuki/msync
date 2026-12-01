@@ -14,6 +14,7 @@ public sealed class RuntimeTimeline(Action<RuntimeTimelineRecord> report, string
 {
     private sealed record TaskOwner(string SpanId);
     private readonly AsyncLocal<string?> current = new();
+    private readonly object reportGate = new();
     private readonly ConditionalWeakTable<Task, TaskOwner> taskOwners = new();
     private long nextSpan = long.MinValue;
 
@@ -22,7 +23,7 @@ public sealed class RuntimeTimeline(Action<RuntimeTimelineRecord> report, string
     public RuntimeTimelineScope Begin(string name)
     {
         string? previous = current.Value;
-        string id = allocateSpanId?.Invoke() ?? Interlocked.Increment(ref nextSpan).ToString("x16", CultureInfo.InvariantCulture);
+        string id = NextSpanId();
         var span = new RuntimeTimelineScope(this, name, id, previous, previous ?? rootSpanId);
         current.Value = id;
         return span;
@@ -35,6 +36,15 @@ public sealed class RuntimeTimeline(Action<RuntimeTimelineRecord> report, string
         return new Parent(this, previous);
     }
 
+    internal void RecordInterval(string name, string parentSpanId, long startUnixNanoseconds,
+        long durationNanoseconds, string outcome, Dictionary<string, string> attributes,
+        Dictionary<string, ulong> metrics, Exception? error)
+    {
+        string id = NextSpanId();
+        Report(new(name, id, parentSpanId, startUnixNanoseconds, durationNanoseconds,
+            outcome, attributes, metrics, error));
+    }
+
     public void Register(Task task, RuntimeTimelineScope scope) => taskOwners.GetValue(task, _ => new(scope.Id));
 
     internal void Link(string owner, string kind, Task task)
@@ -45,13 +55,25 @@ public sealed class RuntimeTimeline(Action<RuntimeTimelineRecord> report, string
             ["dependency.task_id"] = task.Id.ToString(CultureInfo.InvariantCulture)
         };
         if (taskOwners.TryGetValue(task, out TaskOwner? target)) attributes["dependency.span_id"] = target.SpanId;
-        report(new("runtime.dependency", owner, null, Timestamp(), null, null, attributes, [], null));
+        Report(new("runtime.dependency", owner, null, Timestamp(), null, null, attributes, [], null));
     }
 
     internal void End(string? previous, RuntimeTimelineRecord record)
     {
         if (current.Value == record.SpanId) current.Value = previous;
-        report(record);
+        Report(record);
+    }
+
+    private void Report(RuntimeTimelineRecord record)
+    {
+        // Keep sink delegates independent of native compiler worker concurrency.
+        lock (reportGate) report(record);
+    }
+
+    private string NextSpanId()
+    {
+        if (allocateSpanId is null) return Interlocked.Increment(ref nextSpan).ToString("x16", CultureInfo.InvariantCulture);
+        lock (reportGate) return allocateSpanId();
     }
 
     private sealed class Parent(RuntimeTimeline owner, string? previous) : IDisposable

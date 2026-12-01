@@ -21,6 +21,19 @@ internal readonly struct HpirDiagnostics(HpirProgram program, RuntimeProfile.Hpi
         return left == 0 ? null : sources[left - 1].Source;
     }
 
+    internal SourceSpan? MachineOrigin(int function, int instruction, bool atEntry)
+    {
+        if (!atEntry) return Source(function, instruction) ?? Source(function, -1);
+        IReadOnlyList<HpirSource> sources = program.Functions[function].Sources;
+        if (sources.Count == 0) return null;
+        foreach (HpirSource site in sources)
+            if (!site.Source.Source.StartsWith("msync-stdlib:", StringComparison.Ordinal))
+                return site.Source;
+        return sources[0].Source;
+    }
+
+    internal unsafe HpirExecutor.MachineAllocationOwner OwnMachineAllocation(HpirHeap.AllocationWindow* window) => new(program, this, census, window);
+
     internal RuntimeTimelineScope? BeginExecution(int function)
     {
         if (timeline is null) return null;
@@ -129,15 +142,30 @@ internal readonly struct HpirDiagnostics(HpirProgram program, RuntimeProfile.Hpi
         return scope;
     }
 
-    internal RuntimeTimelineScope? BeginScalarParse(HpirService service, int function, int instruction)
+    internal RuntimeTimelineScope? BeginSessionOrigin(int function, int instruction)
+    {
+        if (timeline is null) return null;
+        RuntimeTimelineScope scope = timeline.Begin("hpir.session.diagnostic_origin");
+        Function(scope, function);
+        scope.SetMetric("instruction", instruction);
+        scope.SetSource(Source(function, instruction));
+        return scope;
+    }
+
+    internal RuntimeTimelineScope? BeginScalarParse(HpirService service, int function, int instruction, HpirDiagnosticOrigin? origin = null)
     {
         if (timeline is null) return null;
         RuntimeTimelineScope scope = timeline.Begin("hpir.scalar.parse");
         Function(scope, function);
-        scope.SetAttribute("parse.carrier", service == HpirService.ParseBool ? "String" : "Path");
-        scope.SetAttribute("parse.result", service == HpirService.ParsePathF64 ? "Number" : "Bool");
+        scope.SetAttribute("parse.carrier", service is HpirService.ParseBool or HpirService.ParseF64 ? "String" : "Path");
+        scope.SetAttribute("parse.result", service is HpirService.ParsePathF64 or HpirService.ParseF64 ? "Number" : "Bool");
         scope.SetMetric("instruction", instruction);
-        scope.SetSource(Source(function, instruction));
+        scope.SetSource(origin is { } remembered ? remembered.Source : Source(function, instruction));
+        if (origin is { } producer)
+        {
+            scope.SetAttribute("parse.origin.function", producer.Function);
+            scope.SetMetric("parse.origin.instruction", producer.Instruction);
+        }
         return scope;
     }
 
@@ -162,17 +190,32 @@ internal readonly struct HpirDiagnostics(HpirProgram program, RuntimeProfile.Hpi
         scope.SetMetric("gc.retained_free_bytes", sweep.FreeBytes);
         scope.SetMetric("gc.released_bytes", sweep.ReleasedBytes);
         scope.SetMetric("gc.traced_edges", sweep.TracedEdges);
+        scope.SetMetric("gc.leaf_marks", sweep.LeafMarks);
+        scope.SetMetric("gc.queued_marks", sweep.QueuedMarks);
+        scope.SetMetric("gc.trace_kind_classifications", sweep.TraceKindClassifications);
+        scope.SetMetric("gc.trace_kind_reuses", sweep.LiveObjects - sweep.TraceKindClassifications);
+        scope.SetMetric("gc.array_trace_objects", sweep.ArrayTraceObjects);
+        scope.SetMetric("gc.list_trace_objects", sweep.ListTraceObjects);
         scope.SetMetric("gc.borrow_candidates", sweep.BorrowCandidates);
         scope.SetMetric("gc.borrow_matches", sweep.BorrowMatches);
         scope.SetMetric("gc.borrow_cache_hits", sweep.BorrowCacheHits);
         scope.SetMetric("gc.borrow_adjacent_hits", sweep.BorrowAdjacentHits);
+        scope.SetMetric("gc.borrow_adjacent_leaf_hits", sweep.BorrowAdjacentLeafHits);
+        scope.SetMetric("gc.borrow_mark_skips", sweep.BorrowMarkSkips);
         scope.SetMetric("gc.borrow_owner_lookups", sweep.BorrowCandidates - sweep.BorrowCacheHits);
+        scope.SetMetric("gc.borrow_owner_cache_probes", sweep.BorrowOwnerProbes);
+        scope.SetMetric("gc.borrow_owner_cache_hits", sweep.BorrowOwnerHits);
+        scope.SetMetric("gc.borrow_owner_cache_evictions", sweep.BorrowOwnerEvictions);
+        scope.SetMetric("gc.borrow_owner_binary_searches", sweep.BorrowOwnerSearches);
+        scope.SetMetric("gc.borrow_owner_cache_capacity", sweep.BorrowOwnerCapacity);
         scope.SetMetric("gc.indexed_objects", sweep.IndexedObjects);
         scope.SetMetric("gc.workspace_bytes", sweep.TraceWorkspaceBytes);
         if (sweep.ProcessResultsReleased != 0)
             scope.SetMetric("gc.process_results_released", sweep.ProcessResultsReleased);
         if (sweep.FileReadResultsReleased != 0)
             scope.SetMetric("gc.file_read_results_released", sweep.FileReadResultsReleased);
+        if (sweep.InputResultsReleased != 0)
+            scope.SetMetric("gc.input_results_released", sweep.InputResultsReleased);
     }
 
     internal void Failure(RuntimeTimelineScope? scope, Exception error, int function, int instruction, int frames)

@@ -31,7 +31,7 @@ public static partial class LlvmHpirLowerer
 
         internal void PrepareTextResults(CompilationTrace? trace)
         {
-            if (!HasFileText && !HasProcessSources && !HasLineInput) return;
+            if (!HasFileText && !HasProcessSources && !HasLineInput && !HasStoredText) return;
             Dictionary<LlvmFunction, List<LlvmCallInstruction>> callers = [];
             Dictionary<LlvmValue, List<LlvmValue>> inputs = [];
             Dictionary<LlvmValue, List<LlvmValue>> consumers = [];
@@ -39,6 +39,8 @@ public static partial class LlvmHpirLowerer
             Queue<LlvmValue> mixed = new();
             HashSet<LlvmFunction>? indirectTargets = null;
 
+            if (storedText is not null)
+                foreach (var value in storedText) { Pending(value); Mixed(value); }
             if (HasFileText || HasTextFields)
             {
                 foreach (var function in entries.Keys)
@@ -80,6 +82,9 @@ public static partial class LlvmHpirLowerer
                 foreach (var user in source.Users)
                     switch (user)
                     {
+                        case LlvmStoreInstruction store when store.ValueOperand == source:
+                            foreach (var load in LinkSessionTextStore(store)) { Pending(load); Mixed(load); }
+                            break;
                         case LlvmCallInstruction concat when concat.CalledFunction is { } operation
                             && graph.NativeCalls.GetValueOrDefault(operation) == "string.concat"
                             && concat.Arguments.Select((argument, index) => (argument, index))
@@ -92,16 +97,13 @@ public static partial class LlvmHpirLowerer
                             break;
                         case LlvmReturnInstruction ret when ret.ReturnValue == source
                             && ret.Parent?.Parent is { } owner && TextLanguageResult(owner) && !IsEntry(owner):
-                            if (!IsGuestPointer(owner.ReturnType)
-                                && owner.BasicBlocks.Any(block => block.LastInstruction is LlvmReturnInstruction { ReturnValue: { } returned }
-                                    && !TextResult(returned))) break;
                             if (!inputs.ContainsKey(owner))
                                 foreach (var block in owner.BasicBlocks)
                                     if (block.LastInstruction is LlvmReturnInstruction { ReturnValue: { } returned })
                                         Edge(returned, owner);
                             Pending(owner);
                             break;
-                        case LlvmInstruction instruction when IsGuestPointer(instruction.Type)
+                        case LlvmInstruction instruction when TextResultCarrier(instruction.Type)
                             && TextForwardInputs(instruction) is { } incoming:
                             if (!inputs.ContainsKey(instruction))
                                 foreach (var operand in incoming) Edge(operand, instruction);
@@ -123,7 +125,7 @@ public static partial class LlvmHpirLowerer
             trace?.Metric("text.argument_mixed_parameters", varyingText?.Count(value => value is LlvmArgument) ?? 0);
             trace?.Metric("text.mixed_result_functions", varyingText?.Count(value => value is LlvmFunction) ?? 0);
             trace?.Metric("text.result_calls", forwardedText.Count(value => value is LlvmCallInstruction call
-                && inputs.ContainsKey(call) && !NarrowsText(call)));
+                && inputs.ContainsKey(call) && !ForwardsText(call)));
 
             void PassTextArguments(LlvmFunction callee, LlvmCallInstruction caller, LlvmValue operand)
             {
@@ -136,7 +138,8 @@ public static partial class LlvmHpirLowerer
                 for (int index = source.CaptureCount; index < caller.ArgumentCount; ++index)
                 {
                     LlvmArgument parameter = callee.Arguments[index];
-                    if (caller.GetArgument(index) != operand || !StringValue(parameter)) continue;
+                    if (caller.GetArgument(index) != operand || !TextResultCarrier(parameter.Type)
+                        || parameter.LogicalType < 0 || (graph.Types[parameter.LogicalType].Kind & ~TypeKind.Null) != TypeKind.String) continue;
                     if (!inputs.ContainsKey(parameter))
                         foreach (var site in Invocations(callee)) Edge(site.GetArgument(index), parameter);
                     Pending(parameter);
@@ -185,7 +188,7 @@ public static partial class LlvmHpirLowerer
             LlvmSelectInstruction select => [select.TrueValue, select.FalseValue],
             LlvmFreezeInstruction freeze => [freeze.Operand],
             LlvmCastInstruction cast when cast.Opcode is LlvmOpcode.BitCast or LlvmOpcode.AddrSpaceCast => [cast.Operand],
-            LlvmCallInstruction narrow when NarrowsText(narrow) => [narrow.GetArgument(0)],
+            LlvmCallInstruction narrow when ForwardsText(narrow) => [narrow.GetArgument(0)],
             _ => null
         };
     }
@@ -196,6 +199,18 @@ public static partial class LlvmHpirLowerer
         private int textResultPointer = -1;
         private int readyTextTag = -1, pendingTextTag = -1;
         private int textReturns, mixedTextCalls;
+
+        private int TextAddress(LlvmInstruction site, LlvmValue value) => TextCell(value) || !Aggregate(value.Type)
+            ? Location(value) : geometry.TextReference(value.Type) is { } offset
+                ? LeafLocation(value, offset) : FormatImmediate(site, 0);
+
+        private void LoadStoredTextTag(LlvmLoadInstruction load)
+        {
+            if (!geometry.MixedTextResult(load)) return;
+            int ready = Reserve(1, 1);
+            EmitCall(load, ~geometry.ReadyTextLayoutTest(), ready, [Location(load)], safepoint: false);
+            Add(new(HpirOp.EqU8, TextTag(load), ready, readyTextTag), load.Source);
+        }
 
         private int TextTag(LlvmValue value)
         {

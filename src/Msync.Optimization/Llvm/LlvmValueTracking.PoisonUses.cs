@@ -25,9 +25,11 @@ public static partial class LlvmValueTracking
             begin = block.FirstInstruction;
         }
         else return false;
+        Count(metrics, "value_tracking.poison.ub_scan_queries");
         uint scanLimit = 32;
-        HashSet<LlvmValue> yieldsPoison = [value];
-        HashSet<LlvmBasicBlock> visited = [block];
+        HashSet<LlvmValue>? additionalPoison = null;
+        LlvmBasicBlock initialBlock = block;
+        HashSet<LlvmBasicBlock>? visited = null;
         while (true)
         {
             for (LlvmInstruction? current = begin; current is not null; current = current.Next)
@@ -35,21 +37,28 @@ public static partial class LlvmValueTracking
                 if (--scanLimit == 0)
                 { Count(metrics, "value_tracking.poison.ub_scan_limit"); return false; }
                 Count(metrics, "value_tracking.poison.ub_scan_instructions");
-                if (MustTriggerUb(current, yieldsPoison)) return true;
+                if (MustTriggerUb(current, value, additionalPoison)) return true;
                 if (!IsGuaranteedToTransferExecutionToSuccessor(current))
                 { Count(metrics, "value_tracking.poison.ub_scan_transfer_stop"); return false; }
-                foreach (LlvmUse operand in current.OperandUses)
+                for (int index = 0; index < current.OperandCount; ++index)
                 {
-                    if (!yieldsPoison.Contains(operand.Value!) || !PropagatesPoison(operand)) continue;
-                    yieldsPoison.Add(current);
+                    LlvmUse operand = current.GetOperandUse(index);
+                    if (!IsKnownPoison(operand.Value!, value, additionalPoison) || !PropagatesPoison(operand)) continue;
+                    AddPoison(current, value, ref additionalPoison, metrics);
                     break;
                 }
-                if (current is LlvmSelectInstruction select && yieldsPoison.Contains(select.TrueValue) &&
-                    yieldsPoison.Contains(select.FalseValue)) yieldsPoison.Add(current);
+                if (current is LlvmSelectInstruction select && IsKnownPoison(select.TrueValue, value, additionalPoison) &&
+                    IsKnownPoison(select.FalseValue, value, additionalPoison)) AddPoison(current, value, ref additionalPoison, metrics);
             }
             LlvmInstruction? terminator = block.GetTerminatorOrNull();
             if (terminator is null || terminator.SuccessorCount != 1) break;
             block = terminator.GetSuccessor(0);
+            if (ReferenceEquals(block, initialBlock)) break;
+            if (visited is null)
+            {
+                visited = [];
+                Count(metrics, "value_tracking.poison.ub_scan_block_sets.created");
+            }
             if (!visited.Add(block)) break;
             begin = block.FirstInstruction;
             while (begin is LlvmPhiInstruction) begin = begin.Next;
@@ -57,7 +66,22 @@ public static partial class LlvmValueTracking
         return false;
     }
 
-    private static bool MustTriggerUb(LlvmInstruction instruction, HashSet<LlvmValue> knownPoison)
+    private static void AddPoison(LlvmValue derived, LlvmValue initial, ref HashSet<LlvmValue>? additional,
+        Dictionary<string, ulong>? metrics)
+    {
+        if (ReferenceEquals(derived, initial)) return;
+        if (additional is null)
+        {
+            additional = [];
+            Count(metrics, "value_tracking.poison.ub_scan_poison_sets.created");
+        }
+        if (additional.Add(derived)) Count(metrics, "value_tracking.poison.ub_scan_propagated");
+    }
+
+    private static bool IsKnownPoison(LlvmValue value, LlvmValue initial, HashSet<LlvmValue>? additional) =>
+        ReferenceEquals(value, initial) || additional?.Contains(value) == true;
+
+    private static bool MustTriggerUb(LlvmInstruction instruction, LlvmValue initial, HashSet<LlvmValue>? additional)
     {
         LlvmValue? wellDefined = instruction switch
         {
@@ -68,12 +92,12 @@ public static partial class LlvmValueTracking
             LlvmCondBrInstruction branch => branch.Condition,
             _ => null
         };
-        if (wellDefined is not null && knownPoison.Contains(wellDefined)) return true;
+        if (wellDefined is not null && IsKnownPoison(wellDefined, initial, additional)) return true;
         if (instruction is LlvmCallBase call)
             for (int arg = 0; arg < call.ArgumentCount; arg++)
-                if (call.IsPassingUndefUB(arg) && knownPoison.Contains(call.GetArgument(arg))) return true;
+                if (call.IsPassingUndefUB(arg) && IsKnownPoison(call.GetArgument(arg), initial, additional)) return true;
         return instruction.Opcode is LlvmOpcode.UDiv or LlvmOpcode.SDiv or LlvmOpcode.URem or LlvmOpcode.SRem &&
-            knownPoison.Contains(instruction.GetOperand(1)!);
+            IsKnownPoison(instruction.GetOperand(1)!, initial, additional);
     }
 
     private static bool PropagatesPoison(LlvmUse operand)

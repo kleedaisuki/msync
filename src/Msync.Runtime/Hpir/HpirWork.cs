@@ -42,6 +42,7 @@ internal sealed partial class HpirWork(CancellationToken executionToken, bool se
     internal void BeginSubmission(CancellationToken token)
     {
         submissionToken = token;
+        inputCells?.Clear();
         failedTransfers = 0;
     }
 
@@ -151,6 +152,7 @@ internal sealed partial class HpirWork(CancellationToken executionToken, bool se
         List<Exception>? failures = null;
         Guests?.Stop(abort, ref failures);
         int cancelled = 0, joined = 0, retained = 0, pending = 0, reads = 0;
+        int inputs = 0, inputWaits = 0, inputFailures = 0, inputCancellations = 0;
         if (abort && lifetime is { } owner)
         {
             try { owner.Cancel(); }
@@ -177,6 +179,14 @@ internal sealed partial class HpirWork(CancellationToken executionToken, bool se
                 job.Cell = cell;
                 job.Published = false;
                 if (job.Kind == HpirWorkKind.FileRead) ++reads;
+                else if (job.Kind == HpirWorkKind.Input)
+                {
+                    var handoff = SettleInput(job, abort, ref failures);
+                    ++inputs;
+                    if (handoff.Waited) ++inputWaits;
+                    if (handoff.Failed) ++inputFailures;
+                    if (handoff.Cancelled) ++inputCancellations;
+                }
                 else
                 {
                     ++retained;
@@ -225,6 +235,10 @@ internal sealed partial class HpirWork(CancellationToken executionToken, bool se
             trace?.SetMetric("work.session_processes", retained);
             trace?.SetMetric("work.session_pending", pending);
             trace?.SetMetric("work.session_file_reads", reads);
+            trace?.SetMetric("work.session_inputs", inputs);
+            trace?.SetMetric("work.session_input_waits", inputWaits);
+            trace?.SetMetric("work.session_input_failures", inputFailures);
+            trace?.SetMetric("work.session_input_cancellations", inputCancellations);
         }
         Exception? failure = failures?.Count switch
         {
@@ -238,7 +252,37 @@ internal sealed partial class HpirWork(CancellationToken executionToken, bool se
         bool Keep(Job job) => keepSessionWork && (job.Kind == HpirWorkKind.Process || job.Published);
     }
 
-    internal bool RetainFileRead(int id, nint address)
+    // A published input owns the foreground reader until its host read ends;
+    // retaining the job does not materialize or observe its guest text value.
+    private static (bool Waited, bool Failed, bool Cancelled) SettleInput(Job job, bool abort, ref List<Exception>? failures)
+    {
+        using RuntimeTimelineScope? trace = job.Begin("hpir.session.input_handoff");
+        bool waited = !job.Completion.IsCompleted;
+        trace?.SetMetric("work.id", job.Id);
+        trace?.SetMetric("input.waited", waited ? 1 : 0);
+        trace?.Link("work.submit", job.Completion);
+        try
+        {
+            job.Completion.GetAwaiter().GetResult();
+            trace?.SetAttribute("input.outcome", "completed");
+            return (waited, false, false);
+        }
+        catch (Exception error)
+        {
+            bool cancelled = error is OperationCanceledException;
+            bool observed = job.Observed;
+            trace?.SetAttribute("input.outcome", observed
+                ? cancelled ? "retained-cancellation" : "retained-failure"
+                : cancelled ? "cancelled" : "failed");
+            if (!observed) trace?.Fail(error);
+            if (!(cancelled && (abort || job.Discarded)) && !observed)
+                (failures ??= []).Add(job.Attribute(error));
+            job.Observed = true;
+            return (waited, !observed && !cancelled, !observed && cancelled);
+        }
+    }
+
+    internal bool RetainTextRead(int id, nint address)
     {
         Job job = jobs[id];
         if (job.Published) return false;
@@ -265,6 +309,7 @@ internal sealed partial class HpirWork(CancellationToken executionToken, bool se
         internal Task<NativeProcess>? ProcessDependency { get; set; }
         internal object? AdmissionFiber { get; set; }
         internal bool Discarded { get; private set; }
+        internal RuntimeTimelineScope? Begin(string name) => site.Begin(name);
         internal Exception Attribute(Exception error) => error is OperationCanceledException or MsyncException { Span: not null }
             ? error : new MsyncException($"HPIR {Kind} work failed: {error.Message}", site.Source, error);
 

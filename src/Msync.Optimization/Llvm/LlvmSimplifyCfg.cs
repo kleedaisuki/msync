@@ -76,15 +76,15 @@ public static partial class LlvmSimplifyCfg
                 condition is not LlvmCastInstruction { Opcode: LlvmOpcode.Trunc }) return Reject("condition");
             if (branch.GetSuccessor(0) == Block || branch.GetSuccessor(1) == Block) return Reject("self-successor");
             List<LlvmBasicBlock> predecessors = [];
-            foreach (LlvmBasicBlock predecessor in LlvmDominatorTree.Predecessors(Block))
+            foreach (LlvmBasicBlock predecessor in LlvmDominatorTree.PredecessorEdges(Block, Metrics))
             {
                 Count("predecessors.visited");
                 if (predecessor.GetTerminatorOrNull() is not LlvmCondBrInstruction prior || !SafeToMerge(branch, prior))
                 { Count("predecessors.incompatible"); continue; }
-                if (CommonDestination(branch, prior) is null) { Count("predecessors.no_common_destination"); continue; }
+                if (CommonDestination(branch, prior) is not { } recipe)
+                { Count("predecessors.no_common_destination"); continue; }
                 if (targetInfo is not null)
                 {
-                    CommonDestinationRecipe recipe = CommonDestination(branch, prior)!.Value;
                     LlvmInstructionCost cost = targetInfo.GetArithmeticInstrCost(recipe.Opcode, branch.Condition.Type, CostKind);
                     if (recipe.InvertPredecessor && (!prior.Condition.HasOneUse || prior.Condition is not LlvmCmpInstruction))
                         cost += targetInfo.GetArithmeticInstrCost(LlvmOpcode.Xor, branch.Condition.Type, CostKind);
@@ -129,10 +129,11 @@ public static partial class LlvmSimplifyCfg
         private bool SafeToMerge(LlvmCondBrInstruction first, LlvmCondBrInstruction second)
         {
             if (first == second) return false;
-            HashSet<LlvmBasicBlock> successors = [first.GetSuccessor(0), first.GetSuccessor(1)];
-            foreach (LlvmBasicBlock successor in second.Successors)
+            LlvmBasicBlock firstTrue = first.GetSuccessor(0), firstFalse = first.GetSuccessor(1);
+            for (int i = 0; i < second.SuccessorCount; ++i)
             {
-                if (!successors.Contains(successor)) continue;
+                LlvmBasicBlock successor = second.GetSuccessor(i);
+                if (successor != firstTrue && successor != firstFalse) continue;
                 for (var instruction = successor.FirstInstruction; instruction is LlvmPhiInstruction phi; instruction = instruction.Next)
                 {
                     Count("merge.phi_checks");

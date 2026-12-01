@@ -23,10 +23,7 @@ internal sealed partial class SemanticAnalyzer(BoundProgram program, SemanticObs
     internal HirModule Analyze(SemanticContext? seed = null)
     {
         AnalyzeForEditor(seed);
-        HirModule module = Trace is null ? Freeze() : Trace.MeasureDetailed("compiler.hir.freeze", this, static self => self.Freeze(),
-            metrics: static result => HirTelemetry.Metrics(result));
-        return Trace is null ? HirSealer.Seal(module)
-            : Trace.MeasureDetailed("compiler.hir.seal", module, HirSealer.Seal,
+        return Trace is null ? Freeze() : Trace.MeasureDetailed("compiler.hir.seal", this, static self => self.Freeze(),
                 metrics: static result => HirTelemetry.Metrics(result));
     }
 
@@ -50,8 +47,8 @@ internal sealed partial class SemanticAnalyzer(BoundProgram program, SemanticObs
 
     private Dictionary<HirNodeId, Msync.Core.Hpir.HpirSessionSnapshot>? sessionSnapshots;
 
-    private HirModule Freeze() => program.Hir.Freeze(program.Entry, program.IsSession) with
-    { SessionDispatches = sessionDispatch?.Tables ?? [], SessionSnapshots = sessionSnapshots };
+    private HirModule Freeze() => program.Hir.FreezeSealed(program.Entry, program.IsSession,
+        sessionDispatch?.Tables ?? [], sessionSnapshots, Trace);
 
     private void AnalyzeCore(SemanticContext? seed)
     {

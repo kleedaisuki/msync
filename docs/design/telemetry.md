@@ -119,6 +119,17 @@ JIT-off control through SQLite, then checks two real REPL submissions each
 report only their own compilation/entry. Diagnostic executions are separate
 from benchmark samples, and counters must not be inferred from disassembly.
 
+Native fixed allocation additionally reports `allocation.inline_bump_sites`
+on the actual function-emission span. The function census publishes
+`machine_allocations_inline`; the source-bearing `vm.native` row publishes
+`native_inline_bump_allocations`. Each completed allocating native import
+allocates exactly once, so its native import hits minus actual successful
+per-site callback allocations gives that count without a new counter slot or
+recording-disabled instrumentation. Object/payload/physical-extent totals
+include native bumps, while reservation/reuse and the existing ready/no-heap/
+collection/failure callback metrics retain their original owners. See the
+[allocation ownership and comparisons](../benchmarks/native-inline-allocation-20261201.md).
+
 ### Native scheduler counters (0.9)
 
 The native interpreter exposes the neutral `SchedulingStatistics` snapshot and

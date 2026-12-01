@@ -4,8 +4,17 @@ namespace Msync.Core.Llvm;
 
 public sealed class LlvmValueName
 {
+    private string? text;
     public ReadOnlyMemory<byte> Key { get; }
     public LlvmValue Value { get; internal set; }
+    internal string Text
+    {
+        get
+        {
+            Value.Context.NameTrace?.AddMetric(text is null ? "llvm.names.text_decodes" : "llvm.names.text_cache_hits");
+            return text ??= System.Text.Encoding.UTF8.GetString(Key.Span);
+        }
+    }
 
     internal LlvmValueName(ReadOnlySpan<byte> key, LlvmValue value)
     {

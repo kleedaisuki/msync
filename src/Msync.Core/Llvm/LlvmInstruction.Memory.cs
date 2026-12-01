@@ -142,21 +142,62 @@ public sealed class LlvmGetElementPtrInstruction : LlvmInstruction
     public LlvmValue PointerOperand { get => GetOperand(0)!; set => SetOperand(0, value); }
     public int IndexCount => OperandCount - 1;
     public LlvmValue GetIndex(int index) => GetOperand(index + 1)!;
-    public IEnumerable<LlvmValue> Indices => Enumerable.Range(0, IndexCount).Select(GetIndex);
+    public IEnumerable<LlvmValue> Indices
+    {
+        get
+        {
+            Context.NameTrace?.AddMetric("llvm.gep.indices.enumerations");
+            for (int index = 0; index < IndexCount; ++index) yield return GetIndex(index);
+        }
+    }
+    internal readonly struct IndexList(LlvmGetElementPtrInstruction owner) : IReadOnlyList<LlvmValue>
+    {
+        public int Count => owner.IndexCount;
+        public LlvmValue this[int index] => owner.GetIndex(index);
+        public IEnumerator<LlvmValue> GetEnumerator() => owner.Indices.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+    internal IndexList IndexOperands => new(this);
     public LlvmGepNoWrapFlags NoWrapFlags { get; set; }
-    public bool HasAllZeroIndices => Indices.All(index => index is LlvmConstantInt { IsZero: true });
-    public bool HasAllConstantIndices => Indices.All(index => index is LlvmConstantInt);
+    public bool HasAllZeroIndices
+    {
+        get
+        {
+            Context.NameTrace?.AddMetric("llvm.gep.indices.zero_queries");
+            for (int index = 0; index < IndexCount; ++index)
+                if (GetIndex(index) is not LlvmConstantInt { IsZero: true }) return false;
+            return true;
+        }
+    }
+    public bool HasAllConstantIndices
+    {
+        get
+        {
+            Context.NameTrace?.AddMetric("llvm.gep.indices.constant_queries");
+            for (int index = 0; index < IndexCount; ++index)
+                if (GetIndex(index) is not LlvmConstantInt) return false;
+            return true;
+        }
+    }
     protected override LlvmInstruction CloneImpl() => new LlvmGetElementPtrInstruction(SourceElementType, PointerOperand, Indices.ToArray(), NoWrapFlags)
     { TargetStorageType = TargetStorageType };
 
     public static LlvmType GetReturnType(LlvmValue pointer, IReadOnlyList<LlvmValue> indices)
+        => GetReturnType<IReadOnlyList<LlvmValue>>(pointer, indices);
+
+    internal static LlvmType GetReturnType<TIndices>(LlvmValue pointer, TIndices indices)
+        where TIndices : IReadOnlyList<LlvmValue>
     {
         if (pointer.Type is LlvmVectorType) return pointer.Type;
-        foreach (LlvmValue index in indices)
-            if (index.Type is LlvmVectorType vector) return LlvmVectorType.Get(pointer.Type, vector.ElementCount);
+        for (int index = 0; index < indices.Count; ++index)
+            if (indices[index].Type is LlvmVectorType vector) return LlvmVectorType.Get(pointer.Type, vector.ElementCount);
         return pointer.Type;
     }
     public static LlvmType? GetIndexedType(LlvmType source, IReadOnlyList<LlvmValue> indices)
+        => GetIndexedType<IReadOnlyList<LlvmValue>>(source, indices);
+
+    internal static LlvmType? GetIndexedType<TIndices>(LlvmType source, TIndices indices)
+        where TIndices : IReadOnlyList<LlvmValue>
     {
         LlvmType? type = source;
         for (int index = 1; index < indices.Count && type is not null; index++) type = GetTypeAtIndex(type, indices[index]);

@@ -15,6 +15,7 @@ public static partial class LlvmHpirLowerer
 
     private static (HpirProgram Program, HpirSessionSubmission? Session) Select(LlvmHirLoweringResult graph, CompilationTrace? trace)
     {
+        using var names = graph.Module.Context.ObserveNames(trace);
         if (trace?.Detail is not { } detail) return LowerCore(graph, null);
         return detail.MeasureDetailed("compiler.hpir.select", (graph, detail),
             static state => LowerCore(state.graph, state.detail), metrics: static result => new Dictionary<string, ulong>
@@ -34,6 +35,7 @@ public static partial class LlvmHpirLowerer
         var geometry = new Geometry(graph, ids);
         geometry.PrepareSessionText(trace);
         geometry.PrepareTextResults(trace);
+        geometry.ReportSessionText(trace);
         var functions = new HpirFunction[entries.Length];
         for (int index = 0; index < functions.Length; ++index)
         {
@@ -128,7 +130,11 @@ public static partial class LlvmHpirLowerer
             trace?.Metric("calls.finite_arms", dynamicArms);
             trace?.Metric("scalar.former_lifts_ready", readyFormerLifts);
             trace?.Metric("future.stored_text_demands", storedTextDemands);
-            trace?.Metric("session.prompt_input_stores", promptInputStores);
+            trace?.Metric("session.text.completion_stores", sessionTextStores);
+            trace?.Metric("session.text.nullable_stores", nullableSessionTextStores);
+            trace?.Metric("text.type_predicates", textTypePredicates);
+            trace?.Metric("text.type_predicate_roots", textPredicateRoots?.Count ?? 0);
+            trace?.Metric("future.condition_demands", conditionDemands);
             ReportTextResults(trace);
             trace?.Metric("future.ready_demands_elided", readyDemands);
             trace?.Metric("calls.fixed_callable_sites", fixedCallableSites);

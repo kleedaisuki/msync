@@ -9,17 +9,21 @@ namespace Msync.Optimization.Llvm;
 // attributes and the later range-driven instruction refinements are separate ports.
 public static partial class LlvmSccp
 {
-    public static bool Run(LlvmFunction function, CompilationTrace? trace = null)
+    public static bool Run(LlvmFunction function, CompilationTrace? trace = null) => RunWithCfgChanges(function, out _, trace);
+
+    public static bool RunWithCfgChanges(LlvmFunction function, out bool cfgChanged, CompilationTrace? trace = null)
     {
         trace = trace?.Detail;
         var work = new Rewrite(function, trace);
-        if (trace is null) return work.Run();
-        return trace.MeasureDetailed("optimizer.pass.llvm-sccp", work, static state => state.Run(),
+        bool changed = trace is null ? work.Run() : trace.MeasureDetailed("optimizer.pass.llvm-sccp", work, static state => state.Run(),
             attributes: new Dictionary<string, string> { ["function.name"] = function.Name }, metrics: _ => work.Solver.Metrics!);
+        cfgChanged = work.CFGChanged;
+        return changed;
     }
     private sealed partial class Rewrite(LlvmFunction function, CompilationTrace? trace)
     {
         internal readonly LlvmSccpSolver Solver = new(function, trace);
+        internal bool CFGChanged { get; private set; }
         private LlvmBasicBlock? unreachableDefault;
         internal bool Run()
         {
@@ -37,6 +41,7 @@ public static partial class LlvmSccp
             foreach (var block in dead) ChangeToUnreachable(block);
             foreach (var block in function.BasicBlocks.ToArray()) changed |= RemoveNonFeasibleEdges(block);
             foreach (var block in dead) DeleteBlock(block);
+            Count("rewrite.cfg_changed", CFGChanged ? 1UL : 0);
             return changed;
         }
         private bool ReplaceConstants(LlvmBasicBlock block)

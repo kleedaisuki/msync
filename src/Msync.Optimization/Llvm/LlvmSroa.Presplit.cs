@@ -30,6 +30,17 @@ public static partial class LlvmSroa
 
         private bool PresplitLoadsAndStoresCore(LlvmAllocaInstruction allocation, AllocaSlices slices)
         {
+            if (!HasSplittableSlice(slices))
+            {
+                Count("presplit.admission.no_splittable_slice");
+                return false;
+            }
+            return PresplitCandidates(allocation, slices);
+        }
+
+        private bool PresplitCandidates(LlvmAllocaInstruction allocation, AllocaSlices slices)
+        {
+            Count("presplit.scratch.created");
             List<LlvmLoadInstruction> loads = [];
             List<LlvmStoreInstruction> stores = [];
             Dictionary<LlvmInstruction, SplitOffsets> offsets = [];
@@ -111,6 +122,16 @@ public static partial class LlvmSroa
             Count("presplit.allocas_changed");
             Count("presplit.new_slices", (ulong)newSlices.Count);
             return true;
+        }
+
+        private bool HasSplittableSlice(AllocaSlices slices)
+        {
+            foreach (var slice in slices.Slices)
+            {
+                Count("presplit.admission.slices");
+                if (slice.IsSplittable) return true;
+            }
+            return false;
         }
 
         private static void AppendCopySplits(List<ulong> splits, Slice slice, Slice overlap)

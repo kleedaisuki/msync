@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -8,6 +9,9 @@ namespace Msync.Cli;
 
 internal sealed partial class LanguageServer
 {
+    private static readonly SearchValues<char> IdentifierChars =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_");
+
     private static bool SupportsSemanticTokenDelta(JsonElement capabilities) =>
         capabilities.ValueKind == JsonValueKind.Object
         && capabilities.TryGetProperty("textDocument", out var text) && text.ValueKind == JsonValueKind.Object
@@ -18,25 +22,45 @@ internal sealed partial class LanguageServer
 
     private static string TokenResultId(EditorDocument document) => document.Generation.ToString(CultureInfo.InvariantCulture);
 
-    private JsonObject SemanticTokens(EditorDocument document, string? previousResultId = null)
+    private JsonObject SemanticTokens(EditorDocument document, string uri, string? requestParent,
+        string? previousResultId = null)
     {
+        using var trace = observation?.BeginSemanticTokens(requestParent, uri, document);
+        try
+        {
+            JsonObject result = BuildSemanticTokens(document, previousResultId, trace);
+            trace?.Complete();
+            return result;
+        }
+        catch (Exception error) { trace?.Fail(error); throw; }
+    }
+
+    private JsonObject BuildSemanticTokens(EditorDocument document, string? previousResultId, TelemetrySpan? trace)
+    {
+        trace?.SetAttribute("semantic_tokens.projection", document.SemanticTokenValues is null && document.SemanticTokenData is null
+            ? "build" : "reuse");
         if (!semanticDeltaSupported || document.Generation == 0)
-            return new JsonObject { ["data"] = JsonArray.Create(document.SemanticTokenData
-                ?? FullTokenData(document, EncodeSemanticTokens(document))) };
+            return new JsonObject { ["data"] = FullTokenData(document, trace).Response() };
         string resultId = TokenResultId(document);
         if (document.SemanticTokenValues is not null && previousResultId == resultId)
             return new() { ["resultId"] = resultId, ["edits"] = new JsonArray() };
-        int[] values = document.SemanticTokenValues ??= EncodeSemanticTokens(document);
+        int[] values = document.SemanticTokenValues ??= EncodeSemanticTokens(document, trace);
         if (document.PreviousSemanticTokens is { } previous && previous.ResultId == previousResultId
-            && TokenDelta(previous.Values, values) is { } edits)
+            && TokenDelta(previous.Values, values, trace) is { } edits)
             return new() { ["resultId"] = resultId, ["edits"] = edits };
-        return new() { ["resultId"] = resultId, ["data"] = JsonArray.Create(FullTokenData(document, values)) };
+        return new() { ["resultId"] = resultId, ["data"] = FullTokenData(document, trace).Response() };
     }
 
-    private static JsonElement FullTokenData(EditorDocument document, int[] values) =>
-        document.SemanticTokenData ??= JsonSerializer.SerializeToElement(values, LanguageServerJson.Default.Int32Array);
+    private static ProtocolTokenData FullTokenData(EditorDocument document, TelemetrySpan? trace)
+    {
+        bool reused = document.SemanticTokenData is not null;
+        var data = document.SemanticTokenData ??= new(document.SemanticTokenValues ?? EncodeSemanticTokens(document, trace));
+        trace?.SetAttribute("semantic_tokens.encoding", reused ? "reuse" : "build");
+        trace?.SetMetric("semantic_tokens.encoded_bytes", data.Length);
+        return data;
+    }
 
-    private static JsonArray? TokenDelta(ReadOnlySpan<int> previous, ReadOnlySpan<int> current)
+    private static JsonArray? TokenDelta(ReadOnlySpan<int> previous, ReadOnlySpan<int> current, TelemetrySpan? trace)
     {
         int start = previous.CommonPrefixLength(current);
         var oldTail = previous[start..];
@@ -46,18 +70,23 @@ internal sealed partial class LanguageServer
         while (unchanged < limit && oldTail[^(unchanged + 1)] == newTail[^(unchanged + 1)]) unchanged++;
         int removed = oldTail.Length - unchanged;
         int inserted = newTail.Length - unchanged;
+        trace?.SetMetric("semantic_tokens.delta_removed", removed);
+        trace?.SetMetric("semantic_tokens.delta_inserted", inserted);
         if (removed == 0 && inserted == 0) return [];
         // A delta edit has extra JSON fields. Send a full result when it
         // would avoid very little data, especially for short documents.
         if (current.Length - inserted < 16) return null;
         var edit = new JsonObject { ["start"] = start, ["deleteCount"] = removed };
         if (inserted != 0)
-            edit["data"] = JsonArray.Create(JsonSerializer.SerializeToElement(newTail[..inserted].ToArray(),
-                LanguageServerJson.Default.Int32Array));
+        {
+            var data = new ProtocolTokenData(newTail[..inserted].ToArray());
+            trace?.SetMetric("semantic_tokens.encoded_bytes", data.Length);
+            edit["data"] = data.Response();
+        }
         return new(edit);
     }
 
-    private static int[] EncodeSemanticTokens(EditorDocument document)
+    private static int[] EncodeSemanticTokens(EditorDocument document, TelemetrySpan? trace)
     {
         SourceText source = document.Source;
         string text = source.Text;
@@ -66,25 +95,39 @@ internal sealed partial class LanguageServer
             if (!inferred.TryGetValue(role.Span.Start, out var previous) || role.Span.Length < previous.Span.Length)
                 inferred[role.Span.Start] = role;
         List<int> data = [];
-        int previousLine = 0, previousColumn = 0;
-        foreach (EditorLexeme lexeme in EditorLexemes.Scan(text))
+        int line = 0, previousLine = 0, previousColumn = 0, wholeIdentifiers = 0, compoundLexemes = 0;
+        foreach (EditorLexeme lexeme in document.TokenLexemes(trace))
         {
             int start = lexeme.Span.Start, length = lexeme.Span.Length;
+            ReadOnlySpan<char> part = text.AsSpan(start, length);
             if (lexeme.Kind == EditorLexemeKind.Delimiter) continue;
             if (lexeme.Kind == EditorLexemeKind.Regex) AddToken(start, length, 11);
             else if (lexeme.Kind == EditorLexemeKind.Number) AddToken(start, length, 12);
             else if (lexeme.Kind == EditorLexemeKind.String) AddToken(start, length, 4);
             else if (lexeme.Kind == EditorLexemeKind.Comment) AddToken(start, length, 5);
-            else if (text.AsSpan(start, length).IndexOf("://", StringComparison.Ordinal) is >= 0 and var separator)
+            else if (part.IndexOf("://", StringComparison.Ordinal) is >= 0 and var separator)
             {
                 AddToken(start, separator, 6);
                 AddToken(start + separator, 3, 8);
                 AddToken(start + separator + 3, length - separator - 3, 7);
             }
+            else if (lexeme.Kind == EditorLexemeKind.Atom && (char.IsAsciiLetter(part[0]) || part[0] == '_')
+                && !part.ContainsAnyExcept(IdentifierChars))
+            {
+                AddLexical(start, length);
+                wholeIdentifiers++;
+            }
             else
-                foreach (ValueMatch match in TokenParts().EnumerateMatches(text.AsSpan(start, length)))
+            {
+                compoundLexemes++;
+                foreach (ValueMatch match in TokenParts().EnumerateMatches(part))
                     AddLexical(start + match.Index, match.Length);
+            }
         }
+        trace?.SetMetric("semantic_tokens.roles", inferred.Count);
+        trace?.SetMetric("semantic_tokens.tokens", data.Count / 5);
+        trace?.SetMetric("semantic_tokens.whole_identifiers", wholeIdentifiers);
+        trace?.SetMetric("semantic_tokens.compound_lexemes", compoundLexemes);
         return data.ToArray();
 
         void AddLexical(int index, int length)
@@ -116,7 +159,7 @@ internal sealed partial class LanguageServer
                 int tokenEnd = newline < 0 ? end : newline;
                 if (tokenEnd > offset)
                 {
-                    (int line, int column) = source.Coordinates(offset);
+                    int column = source.ColumnAt(offset, ref line);
                     data.Add(line - previousLine); data.Add(line == previousLine ? column - previousColumn : column);
                     data.Add(tokenEnd - offset); data.Add(type); data.Add(0);
                     previousLine = line; previousColumn = column;

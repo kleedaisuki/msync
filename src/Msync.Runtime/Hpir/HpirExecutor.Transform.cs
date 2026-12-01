@@ -26,7 +26,7 @@ internal static unsafe partial class HpirExecutor
                 PackRangeWords(program, ref heap, active, diagnostics, counts, pc, import, args, frame, destination);
                 return;
             case HpirService.RangeBufferGrow:
-                GrowRangeBuffer(program, ref heap, active, diagnostics, counts, pc, import, args, frame, destination, source);
+                GrowRangeBuffer(program, ref heap, active, diagnostics, counts, pc, import, args, frame, destination, source, options?.Timeline);
                 return;
         }
 
@@ -82,16 +82,35 @@ internal static unsafe partial class HpirExecutor
 
     private static void GrowRangeBuffer(HpirProgram program, ref HpirHeap? heap, HpirStack.Frame* active,
         HpirDiagnostics diagnostics, RuntimeProfile.HpirFunctionCensus? counts, int pc, HpirImport import,
-        IReadOnlyList<int> args, byte* frame, int destination, nint source)
+        IReadOnlyList<int> args, byte* frame, int destination, nint source, RuntimeTimeline? timeline)
     {
         ulong length = Read<ulong>(frame, args[1]), capacity = Read<ulong>(frame, args[2]);
-        if (capacity > (ulong)int.MaxValue)
-            throw new MsyncException("ranges.materialize exceeded the addressable Range extent", diagnostics.Source(active->Function, pc));
-        nint address = Allocate(program, ref heap, active, pc, import.Binding, (int)capacity, diagnostics, counts,
-            clear: program.Layouts[import.Binding].BorrowOffsets.Count != 0);
-        if (length != 0)
-            Buffer.MemoryCopy((void*)source, (void*)address, capacity * sizeof(ulong), length * sizeof(ulong));
-        counts?.RangeBufferGrow(length, capacity);
-        Write(frame, destination, address);
+        HpirLayout layout = program.Layouts[import.Binding];
+        ulong stride = (ulong)layout.Size;
+        using RuntimeTimelineScope? trace = timeline is null ? null
+            : new HpirWorkSite(timeline, diagnostics.Source(active->Function, pc), active->Function, pc)
+                .Begin("hpir.range.materialize.grow");
+        trace?.SetMetric("layout.id", import.Binding);
+        trace?.SetMetric("element.bytes", layout.Size);
+        trace?.SetMetric("capacity.items", (long)capacity);
+        try
+        {
+            if (capacity > (ulong)int.MaxValue / stride || length > capacity)
+                throw new MsyncException("ranges.materialize exceeded the addressable Range extent", diagnostics.Source(active->Function, pc));
+            nint address = Allocate(program, ref heap, active, pc, import.Binding, (int)capacity, diagnostics, counts,
+                clear: layout.BorrowOffsets.Count != 0);
+            if (length != 0)
+                Buffer.MemoryCopy((void*)source, (void*)address, capacity * stride, length * stride);
+            trace?.SetMetric("copied.bytes", (long)(length * stride));
+            counts?.RangeBufferGrow(length, capacity);
+            Write(frame, destination, address);
+        }
+        catch (MsyncException error) when (error.DiagnosticCode is null)
+        {
+            var failure = new MsyncException(error.Message, error.Span, error) { DiagnosticCode = "E0300" };
+            trace?.Fail(failure);
+            throw failure;
+        }
+        catch (Exception error) { trace?.Fail(error); throw; }
     }
 }

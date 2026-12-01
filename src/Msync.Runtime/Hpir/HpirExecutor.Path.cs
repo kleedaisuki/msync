@@ -74,8 +74,15 @@ internal static unsafe partial class HpirExecutor
             Unsafe.WriteUnaligned((byte*)Read<nint>(frame, call.Arguments[0]), left);
             return;
         }
+        if (op is HpirPathOp.Filename or HpirPathOp.Stem or HpirPathOp.Extension)
+        {
+            ProjectPathComponent(program, ref heap, active, diagnostics, counts, pc, op, ref left);
+            Unsafe.WriteUnaligned((byte*)Read<nint>(frame, call.Arguments[0]), left);
+            return;
+        }
         if (returnsPath)
         {
+            counts?.PathHostLexical();
             HpirPathValue right = HpirPathImports.OperandCount(op) == 2
                 ? PathOperand(frame, call.Arguments[first + 1], rightText, anchors) : default;
             var value = NativeBuiltins.PathLexicalValue(op, left.ToHost(),
@@ -86,13 +93,51 @@ internal static unsafe partial class HpirExecutor
         }
         if (HpirPathImports.ReturnsText(op))
         {
+            if (op != HpirPathOp.NativeString && (op != HpirPathOp.Display || !left.Local)) counts?.PathHostLexical();
             nint text = op == HpirPathOp.NativeString || op == HpirPathOp.Display && left.Local ? left.NativeText
                 : StorePathText(program, ref heap, active, pc, diagnostics, counts,
                     NativeBuiltins.PathLexicalString(op, left.ToHost()), left.Raw);
             Write(frame, destination, text);
             return;
         }
-        WriteBool(frame, destination, NativeBuiltins.PathLexicalPredicate(op, left.ToHost()));
+        ReadOnlySpan<char> input = HpirTextStorage.Read(left.Raw);
+        NativePathView path = new(input, left.Windows);
+        bool result = op switch
+        {
+            HpirPathOp.HasRootName => !path.RootName.IsEmpty,
+            HpirPathOp.HasRootDirectory => path.RootDirectory,
+            HpirPathOp.HasRootPath => path.RootDirectory || !path.RootName.IsEmpty,
+            HpirPathOp.HasRelativePath => !path.Relative.IsEmpty,
+            HpirPathOp.HasParentPath => path.HasParent,
+            HpirPathOp.HasFilename => !path.Filename.IsEmpty,
+            HpirPathOp.HasStem => !path.Stem.IsEmpty,
+            HpirPathOp.HasExtension => !path.Extension.IsEmpty,
+            HpirPathOp.IsAbsolute => path.IsAbsolute,
+            HpirPathOp.IsRelative => !path.IsAbsolute,
+            HpirPathOp.IsEmpty => input.IsEmpty,
+            _ => throw new ArgumentOutOfRangeException(nameof(op))
+        };
+        counts?.PathPredicate(input.Length, result);
+        WriteBool(frame, destination, result);
+    }
+
+    private static void ProjectPathComponent(HpirProgram program, ref HpirHeap? heap, HpirStack.Frame* active,
+        HpirDiagnostics diagnostics, RuntimeProfile.HpirFunctionCensus? counts, int pc, HpirPathOp op, ref HpirPathValue path)
+    {
+        NativePathComponent component = op switch
+        {
+            HpirPathOp.Filename => NativePathComponent.Filename,
+            HpirPathOp.Stem => NativePathComponent.Stem,
+            _ => NativePathComponent.Extension
+        };
+        ReadOnlySpan<char> input = HpirTextStorage.Read(path.Raw);
+        ReadOnlySpan<char> raw = new NativePathView(input, path.Windows).Component(component);
+        bool projected = path.Qualified == 0 && path.Windows && path.Spelling != 0;
+        ReadOnlySpan<char> spelling = projected
+            ? new NativePathView(HpirTextStorage.Read(path.Spelling), true).Component(component) : default;
+        bool native = projected && !spelling.SequenceEqual(raw);
+        counts?.PathComponent(input.Length, raw.Length, native);
+        StorePathProjection(program, ref heap, active, pc, diagnostics, counts, ref path, raw, spelling, native);
     }
 
     private static HpirPathValue PathOperand(byte* frame, int operand, bool text, HpirPathAnchors anchors)
@@ -113,15 +158,20 @@ internal static unsafe partial class HpirExecutor
 
     private static void StorePathProjection(HpirProgram program, ref HpirHeap? heap, HpirStack.Frame* active, int pc,
         HpirDiagnostics diagnostics, RuntimeProfile.HpirFunctionCensus? counts, ref HpirPathValue path, string raw, string? spelling)
+        => StorePathProjection(program, ref heap, active, pc, diagnostics, counts, ref path, raw.AsSpan(), spelling.AsSpan(), spelling is not null);
+
+    private static void StorePathProjection(HpirProgram program, ref HpirHeap? heap, HpirStack.Frame* active, int pc,
+        HpirDiagnostics diagnostics, RuntimeProfile.HpirFunctionCensus? counts, ref HpirPathValue path,
+        ReadOnlySpan<char> raw, ReadOnlySpan<char> spelling, bool hasSpelling)
     {
         bool replaceRaw = !HpirTextStorage.Read(path.Raw).SequenceEqual(raw);
-        bool replaceSpelling = spelling is not null && (path.Spelling == 0
+        bool replaceSpelling = hasSpelling && (path.Spelling == 0
             || !HpirTextStorage.Read(path.Spelling).SequenceEqual(spelling));
         int rawElements = replaceRaw ? HpirTextStorage.Elements(raw.Length) : 0;
         // Both projected strings are published together. No collection can
         // encounter a partly materialized caller result.
         rawElements = checked((rawElements + 1) & ~1);
-        int spellingElements = replaceSpelling ? HpirTextStorage.Elements(spelling!.Length) : 0;
+        int spellingElements = replaceSpelling ? HpirTextStorage.Elements(spelling.Length) : 0;
         int elements = checked(rawElements + spellingElements);
         if (elements != 0)
         {
@@ -137,6 +187,7 @@ internal static unsafe partial class HpirExecutor
                 HpirTextStorage.Write(path.Spelling, spelling);
             }
         }
-        if (spelling is null) path.Spelling = 0;
+        if (!hasSpelling) path.Spelling = 0;
+        counts?.PathPublication(raw.Length, replaceRaw, hasSpelling ? spelling.Length : 0, replaceSpelling);
     }
 }

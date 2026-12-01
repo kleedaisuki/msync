@@ -118,6 +118,7 @@ if (args is ["hpir-inspect", var path])
     return;
 }
 
+if (args is ["dominating-nonzero-test"]) { Console.WriteLine($"PASS {HpirDominatingSourceChecks.Run()} dominating nonzero checks"); return; }
 if (HpirMachineBlockChecks.ProcessCommand(args) || HpirTransferChecks.ProcessCommand(args)) return;
 if (args is ["path-test"]) { HpirPathChecks.Run(); return; }
 if (args is ["connection-display-test"]) { HpirConnectionDisplayChecks.Run(); return; }
@@ -128,7 +129,14 @@ if (args is ["directory-authority-test"]) { HpirDirectoryAuthorityChecks.Run(); 
 if (args is ["path-filter-test"]) { HpirPathFilterChecks.Run(); return; }
 if (args is ["global-test"]) { HpirGlobalChecks.Run(); return; }
 if (args is ["type-test"]) { HpirTypeChecks.Run(); return; }
+if (args is ["session-fields-test"]) { HpirSessionMutableFieldChecks.Run(); return; }
+if (args is ["builtin-layout-test"]) { HpirBuiltinLayoutChecks.Run(); return; }
+if (args is ["session-input-test"]) { HpirSessionInputChecks.Run(); return; }
+if (args is ["session-input-publication-test"]) { HpirSessionInputPublicationChecks.Run(); return; }
+if (args is ["session-origin-test"]) { HpirSessionOriginChecks.Run(); return; }
+if (args is ["session-scope-retention-test"]) { HpirSessionScopeRetentionChecks.Run(); return; }
 if (args is ["session-test"]) { HpirSessionChecks.Run(); return; }
+if (args is ["session-description-test"]) { HpirSessionDescriptionChecks.Run(); return; }
 if (args is ["promotion-test"]) { HpirPromotionChecks.Run(); return; }
 if (args is ["cooperative-test"]) { HpirCooperativeChecks.Run(); return; }
 if (args is ["tail-test"]) { HpirTailChecks.Run(); return; }
@@ -165,6 +173,9 @@ if (args is ["live-text-join-test"]) { HpirLiveTextChecks.RunJoins(); return; }
 if (args is ["file-metadata-test"]) { HpirFileMetadataChecks.Run(); return; }
 if (args is ["file-text-test"]) { HpirFileTextChecks.Run(); return; }
 if (args is ["shared-transfer-test"]) { HpirSharedTransferChecks.Run(); return; }
+if (args is ["common-sink-test"]) { HpirCommonSinkChecks.Run(); return; }
+if (args is ["compiler-work-test"]) { HpirCompilerWorkChecks.Run(); return; }
+if (args is ["name-storage-test"]) { Console.WriteLine($"PASS {HpirNameStorageChecks.Run()} raw-name and observer ownership checks"); return; }
 if (args is ["rootmaps-test"])
 {
     foreach (int level in new[] { 0, 2 })

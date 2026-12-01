@@ -121,12 +121,13 @@ public static partial class NativeHostIO
         {
             await using (TarWriter writer = new(remote.Process.StandardInput.BaseStream, TarEntryFormat.Pax, leaveOpen: true))
             {
+                var timestamps = new NativeTransferProtocol.ArchiveTimestamps();
                 if (cohort) await writer.WriteEntryAsync(new PaxTarEntry(TarEntryType.Directory, "payload"), token);
                 if (paths is not null)
                 {
                     foreach (var path in paths)
                         await NativeTransferProtocol.NativeWriteArchiveNodeAsync(writer, context.LocalPath(path),
-                            cohort ? "payload/" + Basename(path) : "payload", token, context.Timeline, kind);
+                            cohort ? "payload/" + Basename(path) : "payload", token, context.Timeline, kind, timestamps);
                 }
                 else
                 {

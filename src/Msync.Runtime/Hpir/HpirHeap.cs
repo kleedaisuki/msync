@@ -13,9 +13,10 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
     private const nuint HeaderBytes = 16, MinBlockBytes = HeaderBytes + Alignment;
     private const int LayoutOffset = 8;
     internal const int LayoutFromPayload = LayoutOffset - (int)HeaderBytes;
-    private const nuint Free = 1, Marked = 2;
+    private const nuint Free = 1, Marked = 2, NoTrace = 4, HasTrace = 8;
     private const long MinimumCollectionInterval = 256 * 1024;
 
+    private long traceKindClassifications;
     private Slab* head, active;
     private int slabCount;
     private Block* free32, free48, free64, available;
@@ -26,6 +27,8 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
     private HpirWork? workObserver;
     private CompletionPathRoots* completionPaths;
     private int deferredCollections;
+    private AllocationWindow* allocationWindow;
+    private long allocationBudget;
 
     private struct Slab
     {
@@ -59,8 +62,21 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
     {
         internal int ProcessResultsReleased { get; init; }
         internal int FileReadResultsReleased { get; init; }
+        internal int InputResultsReleased { get; init; }
         internal long BorrowCacheHits { get; init; }
         internal long BorrowAdjacentHits { get; init; }
+        internal long BorrowAdjacentLeafHits { get; init; }
+        internal long BorrowMarkSkips { get; init; }
+        internal long LeafMarks { get; init; }
+        internal long QueuedMarks { get; init; }
+        internal long TraceKindClassifications { get; init; }
+        internal long ArrayTraceObjects { get; init; }
+        internal long ListTraceObjects { get; init; }
+        internal long BorrowOwnerProbes { get; init; }
+        internal long BorrowOwnerHits { get; init; }
+        internal long BorrowOwnerEvictions { get; init; }
+        internal long BorrowOwnerSearches { get; init; }
+        internal int BorrowOwnerCapacity { get; init; }
     }
 
     internal static bool HasLayout(nint address, int layout) => address != 0 && ((Block*)address - 1)->Layout == layout;
@@ -71,7 +87,70 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
     internal static int SessionSite(nint address) => -Math.Min(0, ((Block*)address - 1)->Count);
     internal static void SetSessionSite(nint address, int site) => ((Block*)address - 1)->Count = -site;
 
-    internal bool WantsCollection => allocatedSinceSweep >= nextSweep && CanCollect;
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    internal struct AllocationWindow
+    {
+        internal const int ActiveOffset = 0, RemainingOffset = 8, ReuseOffset = 16;
+        [FieldOffset(ActiveOffset)] internal nint Active;
+        [FieldOffset(RemainingOffset)] internal long Remaining;
+        [FieldOffset(ReuseOffset)] internal int Reuse;
+    }
+
+    internal const int SlabCapacityOffset = 8, SlabUsedOffset = 16;
+    internal const int MachineSlabHeaderBytes = (int)SlabHeaderBytes;
+    internal const int MachineBlockHeaderBytes = (int)HeaderBytes;
+
+    internal void OpenAllocationWindow(AllocationWindow* window)
+    {
+        CommitAllocationWindow();
+        long remaining = CanCollect ? nextSweep - allocatedSinceSweep : long.MaxValue;
+        *window = new()
+        {
+            Active = (nint)active,
+            Remaining = remaining,
+            Reuse = (free32 != null ? 1 : 0) | (free48 != null ? 2 : 0)
+                | (free64 != null ? 4 : 0) | (available != null ? 8 : 0)
+        };
+        allocationBudget = remaining;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void CommitAllocationWindow()
+    {
+        if (allocationWindow == null) return;
+        allocatedSinceSweep += allocationBudget - allocationWindow->Remaining;
+        allocationBudget = allocationWindow->Remaining;
+    }
+
+    internal bool TrackAllocationWindow(AllocationWindow* window)
+    {
+        if (allocationWindow == window) return false;
+        InvalidateAllocationWindow();
+        allocationWindow = window;
+        allocationBudget = window->Remaining;
+        return true;
+    }
+
+    internal void UntrackAllocationWindow(AllocationWindow* window)
+    {
+        if (allocationWindow != window) return;
+        CommitAllocationWindow();
+        allocationWindow = null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void InvalidateAllocationWindow()
+    {
+        CommitAllocationWindow();
+        if (allocationWindow != null) allocationWindow->Reuse = -1;
+    }
+
+    internal bool WantsCollection
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => allocatedSinceSweep + (allocationWindow == null ? 0 : allocationBudget - allocationWindow->Remaining)
+            >= nextSweep && CanCollect;
+    }
     internal bool CanCollect => deferredCollections == 0;
 
     internal struct CompletionPathRoots
@@ -105,6 +184,7 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
     internal CollectionPause DeferCollection()
     {
         ++deferredCollections;
+        InvalidateAllocationWindow();
         return new(this);
     }
 
@@ -112,7 +192,7 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
     {
         public void Dispose()
         {
-            if (heap is not null) --heap.deferredCollections;
+            if (heap is not null) { --heap.deferredCollections; heap.InvalidateAllocationWindow(); }
         }
     }
 
@@ -137,6 +217,7 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
         void* data = block + 1;
         if (clear) NativeMemory.Clear(data, payload);
         allocatedSinceSweep += (long)bytes;
+        InvalidateAllocationWindow();
         return new((nint)data, reservation);
     }
 
@@ -227,9 +308,21 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
         if (address == 0) return false;
         Block* block = (Block*)address - 1;
         Debug.Assert((block->Extent & Free) == 0);
-        if ((block->Extent & Marked) != 0) return false;
+        nuint extent = block->Extent;
+        if ((extent & Marked) != 0) return false;
+        if ((extent & (NoTrace | HasTrace)) == 0)
+        {
+            HpirLayout layout = layouts[block->Layout];
+            extent |= block->Count == 0 || (OffsetCount(layout.PointerOffsets) | OffsetCount(layout.BorrowOffsets)) == 0 ? NoTrace : HasTrace;
+            ++traceKindClassifications;
+        }
+        if ((extent & NoTrace) != 0)
+        {
+            block->Extent = extent | Marked;
+            return true;
+        }
         if (markCount == markCapacity) GrowMarkWork();
-        block->Extent |= Marked;
+        block->Extent = extent | Marked;
         markWork[markCount++] = block;
         return true;
     }
@@ -244,22 +337,36 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
 
     internal Sweep Collect()
     {
-        long edges = Trace();
+        InvalidateAllocationWindow();
+        (long edges, long queued, long lists) = Trace();
         var released = workObserver?.ForgetUnreachableCells(this) ?? default;
-        Sweep sweep = SweepSlabs(edges);
+        Sweep sweep = SweepSlabs(edges, queued, lists);
         ResetPointerIndex();
+        traceKindClassifications = 0;
         allocatedSinceSweep = 0;
+        InvalidateAllocationWindow();
         nextSweep = Math.Max(MinimumCollectionInterval, sweep.LiveBytes / 2);
-        return sweep with { ProcessResultsReleased = released.Process, FileReadResultsReleased = released.FileRead };
+        return sweep with
+        {
+            ProcessResultsReleased = released.Process, FileReadResultsReleased = released.FileRead,
+            InputResultsReleased = released.Input
+        };
     }
 
-    private long Trace()
+    private (long Edges, long Objects, long Lists) Trace()
     {
-        long edges = 0;
+        long edges = 0, queued = 0, lists = 0;
         while (markCount != 0)
         {
             Block* block = markWork[--markCount];
+            ++queued;
             HpirLayout layout = layouts[block->Layout];
+            if (layout.PointerOffsets is int[] exact && layout.BorrowOffsets is int[] borrowedOffsets)
+            {
+                edges += TraceArray(block, layout, exact, borrowedOffsets);
+                continue;
+            }
+            ++lists;
             IReadOnlyList<int> offsets = layout.PointerOffsets, borrows = layout.BorrowOffsets;
             int pointers = offsets.Count, borrowed = borrows.Count;
             if ((pointers | borrowed) == 0) continue;
@@ -276,10 +383,29 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
             }
             edges += ((long)pointers + borrowed) * count;
         }
-        return edges;
+        return (edges, queued, lists);
     }
 
-    private Sweep SweepSlabs(long edges)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int OffsetCount(IReadOnlyList<int> offsets) => offsets is int[] array ? array.Length : offsets.Count;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private long TraceArray(Block* block, HpirLayout layout, int[] exact, int[] borrowed)
+    {
+        byte* data = (byte*)(block + 1);
+        nuint stride = Stride(layout);
+        int count = block->Count < 0 ? 1 : block->Count;
+        for (int item = 0; item < count; ++item, data += stride)
+        {
+            for (int field = 0; field < exact.Length; ++field)
+                Mark(Unsafe.ReadUnaligned<nint>(data + exact[field]));
+            for (int field = 0; field < borrowed.Length; ++field)
+                MarkBorrow(Unsafe.ReadUnaligned<nint>(data + borrowed[field]));
+        }
+        return ((long)exact.Length + borrowed.Length) * count;
+    }
+
+    private Sweep SweepSlabs(long edges, long queued, long lists)
     {
         free32 = free48 = free64 = available = null;
         long live = 0, liveBytes = 0, reclaimed = 0, reclaimedBytes = 0, freeBytes = 0, released = 0;
@@ -308,9 +434,19 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
             slab = next;
         }
         return new(live, liveBytes, reclaimed, reclaimedBytes, freeBytes, released, edges,
-            (long)markCapacity * sizeof(Block*) + (long)pointerIndexCapacity * sizeof(nuint),
+            (long)markCapacity * sizeof(Block*) + (long)pointerIndexCapacity * sizeof(nuint) + sizeof(BorrowOwnerCache),
             borrowCandidates, borrowMatches, indexedObjects)
-            { BorrowCacheHits = borrowCacheHits, BorrowAdjacentHits = borrowAdjacentHits };
+            {
+                BorrowCacheHits = borrowCacheHits, BorrowAdjacentHits = borrowAdjacentHits,
+                BorrowMarkSkips = borrowCacheHits - borrowAdjacentHits,
+                BorrowAdjacentLeafHits = borrowAdjacentHits - borrowAdjacentSlowMarks,
+                LeafMarks = live - queued, QueuedMarks = queued,
+                TraceKindClassifications = traceKindClassifications,
+                ArrayTraceObjects = queued - lists, ListTraceObjects = lists,
+                BorrowOwnerProbes = borrowOwnerProbes, BorrowOwnerHits = borrowOwnerHits,
+                BorrowOwnerEvictions = borrowOwnerEvictions, BorrowOwnerSearches = borrowOwnerSearches,
+                BorrowOwnerCapacity = BorrowOwnerCacheCapacity
+            };
     }
 
     private Block* SweepSlab(Slab* slab, ref long live, ref long liveBytes,
@@ -327,7 +463,7 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
             cursor += size;
             if ((extent & Marked) != 0)
             {
-                block->Extent = size;
+                block->Extent = size | (extent & (NoTrace | HasTrace));
                 live++;
                 liveBytes += (long)size;
                 if (run != null) { PutFree(run); freeBytes += (long)run->Size; }
@@ -352,6 +488,8 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
 
     public void Dispose()
     {
+        InvalidateAllocationWindow();
+        allocationWindow = null;
         NativeMemory.Free(globalAddresses);
         globalAddresses = null;
         globalCount = 0;

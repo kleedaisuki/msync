@@ -6,6 +6,13 @@ Do not trade away diagnostic detail merely to make the second operation look
 like the first. Compare durations with a matched detail level, and keep
 telemetry-off timing as the primary latency control.
 
+The pre-managed native startup layout records its actual implementation:
+scalar uses the separate `startup.native.copy` and `startup.native.rebase`
+events; fused x64 uses `startup.native.materialize` with both work counts
+and one measured duration. Use the root's `startup.native.strategy`
+to distinguish the two within the same ELF layout. Do not expect or sum a
+separate copy/rebase span for a fused event.
+
 | Layer | Owns | Does not own |
 | --- | --- | --- |
 | Core diagnostics | Sink-neutral compilation observations, phase outcomes, and sizes | SQLite, CLI flags, JSON-RPC, or product policy |

@@ -35,6 +35,33 @@ internal sealed class LanguageServerObservation(TelemetrySession session)
         return span;
     }
 
+    internal TelemetrySpan? BeginSemanticTokens(string? parent, string uri, EditorDocument document)
+    {
+        var span = session.Begin("lsp.semantic_tokens", TelemetryLevel.Phases, parent ?? TelemetrySession.RootId);
+        if (span is not null) SetDocument(span, uri);
+        span?.SetMetric("document.generation", document.Generation);
+        span?.SetMetric("document.utf16_units", document.Source.Text.Length);
+        return span;
+    }
+
+    internal TelemetrySpan? BeginCompletionResolve(string? parent) =>
+        session.Begin("lsp.completion.resolve", TelemetryLevel.Phases, parent ?? TelemetrySession.RootId);
+
+    internal static void ResolveDocument(TelemetrySpan span, string uri, EditorDocument document)
+    {
+        SetDocument(span, uri);
+        span.SetMetric("document.utf16_units", document.Source.Text.Length);
+    }
+
+    internal TelemetrySpan? BeginHover(string? parent, string uri, EditorDocument document)
+    {
+        var span = session.Begin("lsp.hover", TelemetryLevel.Phases, parent ?? TelemetrySession.RootId);
+        if (span is not null) SetDocument(span, uri);
+        span?.SetMetric("document.generation", document.Generation);
+        span?.SetMetric("document.utf16_units", document.Source.Text.Length);
+        return span;
+    }
+
     internal void BeginRequest(JsonNode id, string method, JsonElement parameters, long received)
     {
         string key = id.ToJsonString();

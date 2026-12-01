@@ -27,6 +27,13 @@ public static partial class LlvmSimplifyCfg
             Count("conditional.thread.queries");
             var block = branch.Parent!;
             var condition = branch.Condition;
+            // A backedge may test this definition's previous-iteration value, not the value recomputed here.
+            if (condition is LlvmInstruction local && local.Parent == block && local is not LlvmPhiInstruction)
+            {
+                Count("conditional.thread.local_condition");
+                Count("conditional.thread.no_known_edges");
+                return false;
+            }
             Dictionary<LlvmConstantInt, List<LlvmBasicBlock>> known = new(ReferenceEqualityComparer.Instance);
             if (condition is LlvmPhiInstruction phi && phi.Parent == block)
             {
@@ -35,13 +42,18 @@ public static partial class LlvmSimplifyCfg
                     LlvmBasicBlockUtils.FoldSingleEntryPHINodes(block, metrics: Metrics);
                     return true;
                 }
+                Count("conditional.thread.phi_inputs", (ulong)phi.IncomingCount);
                 for (int i = 0; i < phi.IncomingCount; ++i)
                     if (phi.GetIncomingValue(i) is LlvmConstantInt constant) ConditionalAddKnown(known, constant, phi.GetIncomingBlock(i));
             }
             else
             {
+                Count("conditional.thread.predecessor_queries");
                 foreach (var predecessor in LlvmDominatorTree.Predecessors(block))
+                {
+                    Count("conditional.thread.predecessor_edges");
                     if (ConditionalKnownValueOnEdge(condition, predecessor, block) is { } constant) ConditionalAddKnown(known, constant, predecessor);
+                }
             }
             if (known.Count == 0) { Count("conditional.thread.no_known_edges"); return false; }
             HashSet<LlvmBasicBlock> nonLocal = new(ReferenceEqualityComparer.Instance), reachesNonLocal = new(ReferenceEqualityComparer.Instance);

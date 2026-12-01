@@ -28,6 +28,7 @@ public static partial class LlvmSccp
         }
         private void ChangeToUnreachable(LlvmBasicBlock block)
         {
+            CFGChanged = true;
             foreach (var successor in LlvmDominatorTree.Successors(block)) RemovePredecessor(successor, block);
             var first = block.FirstInstruction!;
             while (first is LlvmPhiInstruction) first = first.Next!;
@@ -57,6 +58,7 @@ public static partial class LlvmSccp
         }
         private void RemoveEdges(LlvmBasicBlock block, LlvmInstruction terminator, HashSet<LlvmBasicBlock> feasible)
         {
+            CFGChanged = true;
             if (feasible.Count == 0)
             {
                 foreach (var successor in LlvmDominatorTree.Successors(block))
@@ -97,6 +99,7 @@ public static partial class LlvmSccp
         }
         private void DeleteBlock(LlvmBasicBlock block)
         {
+            CFGChanged = true;
             for (var instruction = block.FirstInstruction; instruction is not null;)
             {
                 var current = instruction; instruction = current.Next;

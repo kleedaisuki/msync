@@ -587,3 +587,30 @@ detached HPIR compile/bind/run, dry-run nonpublication, live source bytes,
 readonly/mtime/alternate-stream metadata, hard-link isolation, zero-byte
 copy and both execution engines. The native Windows Native AOT package
 gate remains open. See the [actual Wine receipts and native replay](../../artifacts/validation/hpir-windows-detached-20261122/REPLAY.md).
+## ARM64 Native AOT CLI with the LLVM 22.1.8 ORC bridge (2026-12-01)
+
+The source freeze used for Linux x64 CLI `cd284b8b30a1…` was cross-published
+as a genuine AArch64 Native AOT ELF, SHA-256 `de11b33eab80…`. It ran
+under QEMU user mode with three available CPUs. The exact production
+`llvm_orc.cpp` source `b34e9b32f1e6…` was built as a small separate AArch64
+DSO against the official LLVM 22.1.8 ARM64 APT payload. Both the installed
+headers and required C++ exports were checked; see the bridge platform
+note under `artifacts/benchmarks/jit-materialize-20261201/production/platform-gates/`.
+
+The actual product CLI runs an x64-produced, detached B+ executable against an
+independent stdin/stdout oracle. The cold trace shows three overlapping
+machine-code partitions (26/38/41 functions, 105 total). The next process
+loads and links the same authenticated cache bytes with **no** LLVM IR/codegen
+spans. Malformed input preserves the interpreter's exact E0300 and
+`workload.msync` range 392..407; the next valid warm run succeeds. The test
+uses the original cache validation: the cross sysroot needed a pinned ARM64
+OpenSSL runtime to cover the platform provider, not a bypass of authenticating
+cached code.
+
+The C ABI probe separately exercises the 88-byte event and cancels an actual
+tracker, then recovers the same symbol name. The product and C ABI receipts
+are independent. This is cross-architecture **functional acceptance**, not
+physical ARM64 performance, a shipped bundled ARM64 payload, or Windows
+package acceptance. Exact ELF/DSO and copied trace hashes, official dependency
+receipts, and the `parallel_jit_journey.py --launcher` result are under
+`artifacts/benchmarks/latency-continuation/combined-scratch-editor/arm64/`.

@@ -12,11 +12,11 @@ internal static class BuiltinCompletion
     public static bool IncludesDirectoryEntries(BuiltinCompletionContext context) =>
         context.Kind is BuiltinCompletionKind.WorkingDirectory or BuiltinCompletionKind.SourceFile;
 
-    public static BuiltinCompletionContext? Find(string text, int caret, EditorContext? insight)
+    public static BuiltinCompletionContext? Find(string text, int caret, EditorContext? insight, EditorLexeme[]? literals = null)
     {
         int start = caret;
         while (start > 0 && IdentifierPart(text[start - 1])) start--;
-        if (start > 0 && text[start - 1] == '$' && !PromptSyntax.InsideLiteral(text, start - 1))
+        if (start > 0 && text[start - 1] == '$' && !InsideLiteral(text, start - 1, literals))
         {
             int end = caret;
             while (end < text.Length && IdentifierPart(text[end])) end++;
@@ -35,7 +35,7 @@ internal static class BuiltinCompletion
         };
         if (kind is null) return null;
         int selection = caret == 0 ? -1 : text.LastIndexOf('@', caret - 1);
-        while (selection >= 0 && PromptSyntax.InsideLiteral(text, selection))
+        while (selection >= 0 && InsideLiteral(text, selection, literals))
             selection = selection == 0 ? -1 : text.LastIndexOf('@', selection - 1);
         if (selection < 0) return null;
         start = selection + 1;
@@ -53,6 +53,9 @@ internal static class BuiltinCompletion
         if (!TryQuotedPrefix(text, start, caret, out string prefix, out int quotedEnd)) return null;
         return new(start, quotedEnd - start, prefix, kind.Value, Quoted: true, BoundNames: boundNames);
     }
+
+    private static bool InsideLiteral(string text, int offset, EditorLexeme[]? literals) => literals is null
+        ? PromptSyntax.InsideLiteral(text, offset) : CompletionLiterals.Contains(literals, offset);
 
     public static IReadOnlyList<SourceCompletionItem> Complete(BuiltinCompletionContext context, string workingDirectory, string? sourceFile = null)
     {

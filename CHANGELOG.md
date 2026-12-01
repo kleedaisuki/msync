@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.7
+
+- Bundle LLVM 22.1.8 ORC for explicit guest JIT execution, with parallel
+  cold compilation and a persistent native object cache.
+- Reduce work in source analysis, LLVM optimization, native value execution,
+  small-object allocation, and heap tracing.
+- Improve Linux startup, buffered input, editor requests, and local file
+  publication without changing the existing durability or alias contracts.
+
+See the [release notes](docs/releases/0.9.7.md).
+
 ## 0.9.6
 
 - **Breaking source change:** use `object Name { ... }` and `object { ... }`

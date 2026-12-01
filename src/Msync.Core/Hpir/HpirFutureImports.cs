@@ -7,7 +7,8 @@ public enum HpirFutureOperation : byte
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
     Not, BoolEqual, BoolNotEqual,
     TextIsNull, TextParseNumber,
-    MathNumber, MathBool, MathTriple, GuestNumber, ScalarIsNull
+    MathNumber, MathBool, MathTriple, GuestNumber, ScalarIsNull,
+    TextParseBool
 }
 
 public enum HpirFutureInput : byte { Ready, Deferred, Either }

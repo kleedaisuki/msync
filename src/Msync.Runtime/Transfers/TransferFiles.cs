@@ -80,6 +80,102 @@ internal static partial class TransferFiles
         finally { if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer); }
     }
 
+    internal sealed class SmallFileCohort : IDisposable
+    {
+        private readonly byte[] buffer;
+        private readonly int bufferSize;
+        private readonly CancellationToken token;
+        private readonly RuntimeTimeline? timeline;
+        private readonly PublicationQueue queue;
+
+        internal SmallFileCohort(CancellationToken token, int bufferSize, RuntimeTimeline? timeline)
+        {
+            this.token = token;
+            this.bufferSize = bufferSize;
+            this.timeline = timeline;
+            buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
+            queue = new(token, timeline);
+        }
+
+        internal int QueuedFiles { get; private set; }
+        internal int SameNodes { get; private set; }
+        internal int ProbeBarriers { get; private set; }
+
+        internal bool TryCopy(string source, string target, string root, int index)
+        {
+            using var trace = BeginFile(timeline, "file.cohort.admission", source, target);
+            trace?.SetMetric("cohort.source_index", index);
+            try
+            {
+                bool related;
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    related = TransferOverlap.Related(source, root);
+                }
+                catch { queue.Finish(); throw; }
+                if (related)
+                {
+                    trace?.SetAttribute("cohort.decision", "related_source");
+                    queue.Finish();
+                    return false;
+                }
+                bool targetLink;
+                try { targetLink = Path.Exists(target) && NativeFileMetadata.IsLink(target, File.GetAttributes(target)); }
+                catch { queue.Finish(); throw; }
+                if (targetLink)
+                {
+                    trace?.SetAttribute("cohort.decision", "target_link");
+                    queue.Finish();
+                    return false;
+                }
+                FileMetadata metadata;
+                try
+                {
+                    if (TransferOverlap.SameNode(source, target))
+                    {
+                        trace?.SetAttribute("cohort.decision", "same_node");
+                        SameNodes++;
+                        return true;
+                    }
+                    metadata = NativeFileMetadata.Capture(source);
+                }
+                catch (Exception error) when ((error is IOException or UnauthorizedAccessException) && queue.HasPendingFiles)
+                {
+                    trace?.SetAttribute("cohort.decision", "prefix_reobserve");
+                    trace?.SetAttribute("cohort.probe_failure.type", error.GetType().FullName!);
+                    trace?.SetAttribute("cohort.probe_failure.message", error.Message);
+                    trace?.SetMetric("cohort.probe_barrier", 1);
+                    ProbeBarriers++;
+                    queue.Finish();
+                    return false;
+                }
+                catch { queue.Finish(); throw; }
+                if (!metadata.IsRegular || metadata.Length > PublicationQueue.MaximumFileBytes)
+                {
+                    trace?.SetAttribute("cohort.decision", metadata.IsRegular ? "large_file" : "nonregular");
+                    queue.Finish();
+                    return false;
+                }
+                trace?.SetAttribute("cohort.decision", "small_regular");
+                try { Directory.CreateDirectory(Path.GetDirectoryName(target) ?? "."); }
+                catch { queue.Finish(); throw; }
+                QueueCopy(queue, source, target, metadata, buffer.AsSpan(0, bufferSize), token);
+                QueuedFiles++;
+                return true;
+            }
+            catch (Exception error) { trace?.Fail(error); throw; }
+        }
+
+        internal void Finish() => queue.Finish();
+
+        public void Dispose()
+        {
+            try { queue.Dispose(); }
+            finally { ArrayPool<byte>.Shared.Return(buffer); }
+        }
+    }
+
     private static void CopyNode(string source, string target, Span<byte> buffer, CancellationToken token,
         RuntimeTimeline? timeline, PublicationQueue? queue = null)
     {

@@ -10,6 +10,7 @@ internal readonly unsafe struct HpirLiteralBank(nint* addresses, HpirPathAnchors
 
     internal nint* Addresses => addresses;
     internal HpirPathAnchors Anchors => anchors;
+    internal static int DirectoryIndex(HpirProgram program) => checked(program.TextLiterals.Count + program.TypeCells.Count);
 
     internal static HpirLiteralBank Link(HpirProgram program, ExecutionOptions? options)
     {
@@ -50,8 +51,8 @@ internal readonly unsafe struct HpirLiteralBank(nint* addresses, HpirPathAnchors
                 Place(ref payload, context.WorkingDirectory), Place(ref payload, context.HomeDirectory));
             if (context is not null)
             {
-                addresses[literals.Count + types] = path.Directory;
-                addresses[literals.Count + types + 1] = path.Home;
+                addresses[DirectoryIndex(program)] = path.Directory;
+                addresses[DirectoryIndex(program) + 1] = path.Home;
             }
             trace?.SetMetric("literals.entries", literals.Count);
             trace?.SetMetric("literals.types", types);

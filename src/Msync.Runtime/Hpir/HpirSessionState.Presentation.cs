@@ -21,7 +21,12 @@ internal sealed unsafe partial class HpirSessionState
         {
             Frontier = new(work, site, token, new(program, heap, frame, pc, diagnostics, counts))
         };
-        try { presentedScope = ScopeValue((nint)result, observation); }
+        try
+        {
+            presentedScope = active.ResultUnion is { } union
+                ? ProjectField(resultRecord, new("<result>", 0, active.ResultKind, union), observation)
+                : ScopeValue((nint)result, observation);
+        }
         catch (Exception error) { trace?.Fail(error); throw; }
         finally
         {
@@ -108,13 +113,6 @@ internal sealed unsafe partial class HpirSessionState
 
     private HpirSessionValue ProjectField(nint instance, HpirSessionField field, ScopeObservation? observation)
     {
-        if (field.Completion >= 0 && observation?.Frontier is { } frontier && *(nint*)(instance + field.Completion) is not 0 and var cell)
-        {
-            ++observation.Demands;
-            return field.Kind == TypeKind.Number ? Scalar(field.Kind,
-                BitConverter.DoubleToUInt64Bits(HpirFuture.Demand<double>(cell, frontier.Work, frontier.Site, frontier.Token, frontier.Text)))
-                : Scalar(field.Kind, HpirFuture.Demand<byte>(cell, frontier.Work, frontier.Site, frontier.Token, frontier.Text));
-        }
         nint address = instance + field.Offset;
         TypeKind kind = field.Kind;
         nint raw = address, pointers = address;
@@ -123,6 +121,21 @@ internal sealed unsafe partial class HpirSessionState
             kind = UnionKind(address);
             raw += union.RawOffset;
             pointers += union.PointerOffset;
+        }
+        if (field.Completion >= 0 && kind is TypeKind.Number or TypeKind.Bool
+            && *(nint*)(instance + field.Completion) is not 0 and var cell)
+        {
+            if (observation?.Frontier is { } frontier)
+            {
+                ++observation.Demands;
+                return kind == TypeKind.Number ? Scalar(kind,
+                    BitConverter.DoubleToUInt64Bits(HpirFuture.Demand<double>(cell, frontier.Work, frontier.Site, frontier.Token, frontier.Text)))
+                    : Scalar(kind, HpirFuture.Demand<byte>(cell, frontier.Work, frontier.Site, frontier.Token, frontier.Text));
+            }
+            if (kind == TypeKind.Number)
+                return HpirFuture.TryReady<double>(cell, out double number)
+                    ? Scalar(kind, BitConverter.DoubleToUInt64Bits(number)) : new(kind, 0, RequiresDemand: true);
+            return HpirFuture.TryReady<byte>(cell, out byte boolean) ? Scalar(kind, boolean) : new(kind, 0, RequiresDemand: true);
         }
         return kind switch
         {

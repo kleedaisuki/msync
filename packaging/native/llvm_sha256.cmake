@@ -1,0 +1,8 @@
+function(msync_add_native_bridges)
+  foreach(runtime IN ITEMS LLVM LLVM-C)
+    if(TARGET ${runtime})
+      target_sources(${runtime} PRIVATE "${MSYNC_LLVM_SHA256_SOURCE}" "${MSYNC_LLVM_ORC_SOURCE}")
+    endif()
+  endforeach()
+endfunction()
+cmake_language(DEFER CALL msync_add_native_bridges)

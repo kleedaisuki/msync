@@ -131,9 +131,26 @@ public static partial class LlvmHirLowerer
         private StorageRecord BuiltinStorage(NativeBuiltinRecordSchema schema)
         {
             var fields = schema.Fields.Select(field => new NativeCodeField(field.Name, metadata.RuntimeType(field.Type))).ToArray();
-            int layout = metadata.AddLayout(fields);
-            if (builtinRecords.TryGetValue(layout, out var known)) return known;
-            var storage = Storage(schema.Fields.Select(field => RepresentationType(field.Type.Kind)).ToArray(), fields);
+            int layout = metadata.AddBuiltinLayout(fields, trace?.Detail);
+            if (builtinRecords.TryGetValue(layout, out var known))
+            {
+                trace?.Detail?.AddMetric("layout.builtin.storage_hits");
+                return known;
+            }
+            LlvmStructType type;
+            if (physicalStructs.TryGetValue(layout, out var existing))
+            {
+                type = existing;
+                ++reusedPhysicalStructs;
+                trace?.Detail?.AddMetric("layout.builtin.physical_reuse");
+            }
+            else
+            {
+                type = NewPhysicalStruct(layout);
+                type.SetBody(schema.Fields.Select(field => RepresentationType(field.Type.Kind)).ToArray());
+                trace?.Detail?.AddMetric("layout.builtin.physical_create");
+            }
+            var storage = new StorageRecord(type, layout, metadata.Scope(layout));
             builtinRecords.Add(layout, storage);
             return storage;
         }

@@ -38,7 +38,7 @@ public static partial class LlvmHpirLowerer
 
     private sealed partial class Body
     {
-        private int regexCalls, regexLiterals, regexPaths;
+        private int regexCalls, regexLiterals, regexPaths, regexTextDemands;
 
         private bool TryReadyRegex(LlvmCallInstruction call)
         {
@@ -63,13 +63,14 @@ public static partial class LlvmHpirLowerer
                     throw Error("a Regex subject without a known String or Path representation", call);
             }
             foreach (var argument in call.Arguments)
-                if (FutureRoot(argument) || (!path || argument != subject) && !geometry.IsGuestPointer(argument.Type))
+                if (FutureRoot(argument) && !TextCell(argument) || !TextCell(argument)
+                    && (!path || argument != subject) && !geometry.IsGuestPointer(argument.Type))
                     throw Error("a Regex call without fixed ready operands", call);
 
             int literal = operation == HpirRegexOp.Escape ? -1 : geometry.RegexLiteral(call.GetArgument(1));
-            var arguments = new List<int>(call.ArgumentCount) { path ? PathRecordAddress(subject, call) : Location(subject) };
-            if (operation != HpirRegexOp.Escape && literal < 0) arguments.Add(Location(call.GetArgument(1)));
-            if (operation == HpirRegexOp.Replace) arguments.Add(Location(call.GetArgument(2)));
+            var arguments = new List<int>(call.ArgumentCount) { path ? PathRecordAddress(subject, call) : RegexOperand(call, subject) };
+            if (operation != HpirRegexOp.Escape && literal < 0) arguments.Add(RegexOperand(call, call.GetArgument(1)));
+            if (operation == HpirRegexOp.Replace) arguments.Add(RegexOperand(call, call.GetArgument(2)));
             EmitImportCall(call, geometry.RegexImport(operation, literal), arguments.ToArray(), safepoint: text);
             ++regexCalls;
             if (literal >= 0) ++regexLiterals;
@@ -77,11 +78,19 @@ public static partial class LlvmHpirLowerer
             return true;
         }
 
+        private int RegexOperand(LlvmCallInstruction call, LlvmValue value)
+        {
+            if (!TextCell(value)) return Location(value);
+            ++regexTextDemands;
+            return ObserveText(call, value);
+        }
+
         private void ReportRegex(CompilationTrace? trace)
         {
             trace?.Metric("regex.calls", regexCalls);
             trace?.Metric("regex.literal_patterns", regexLiterals);
             trace?.Metric("regex.path_subjects", regexPaths);
+            trace?.Metric("regex.text_completion_demands", regexTextDemands);
             trace?.Metric("regex.finds", regexFinds);
             trace?.Metric("regex.group_layout_checks_elided", regexGroupLayoutChecksElided);
         }

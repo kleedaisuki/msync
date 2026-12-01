@@ -117,6 +117,18 @@ public static partial class LlvmSroa
         uint vscale, Dictionary<string, ulong>? metrics = null)
     {
         CountType(metrics, "vector.queries");
+        if (!HasVectorCandidate(partition, metrics))
+        {
+            CountType(metrics, "vector.admission.no_full_vector_access");
+            return null;
+        }
+        return SelectVectorPromotion(partition, layout, vscale, metrics);
+    }
+
+    private static LlvmVectorType? SelectVectorPromotion(Partition partition, LlvmDataLayout layout,
+        uint vscale, Dictionary<string, ulong>? metrics)
+    {
+        CountType(metrics, "vector.scratch.created");
         List<LlvmVectorType> candidates = [];
         OrderedSet<LlvmType> memoryTypes = new(), deferredTypes = new();
         LlvmType? commonElement = null;
@@ -172,5 +184,17 @@ public static partial class LlvmSroa
             return CheckVectorTypesForPromotion(partition, layout, candidates, haveCommonElement, commonElement,
                 havePointer, haveCommonPointer, commonPointer, vscale, metrics);
         }
+    }
+
+    private static bool HasVectorCandidate(Partition partition, Dictionary<string, ulong>? metrics)
+    {
+        foreach (var slice in partition)
+        {
+            CountType(metrics, "vector.admission.slices");
+            if (slice.BeginOffset != partition.BeginOffset || slice.EndOffset != partition.EndOffset) continue;
+            if (slice.Use!.User is LlvmLoadInstruction { Type: LlvmFixedVectorType }
+                or LlvmStoreInstruction { ValueOperand.Type: LlvmFixedVectorType }) return true;
+        }
+        return false;
     }
 }

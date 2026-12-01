@@ -20,6 +20,8 @@ import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 
+import llvm_runtime
+
 ROOT = Path(__file__).resolve().parents[1]
 RID_NAMES = {
     "linux-x64": "linux-x86_64",
@@ -105,6 +107,32 @@ def copy_native_libraries(publish: Path, destination: Path) -> None:
         copy_file(library, destination / library.relative_to(publish))
 
 
+def verify_linux_glibc_floor(
+    directory: Path, maximum: tuple[int, ...]
+) -> dict[str, str]:
+    libraries = [
+        path
+        for path in native_libraries(directory)
+        if path.suffix == ".so" or ".so." in path.name
+    ]
+    floors: dict[str, str] = {}
+    failures: list[str] = []
+    for binary in (directory / "msync", *libraries):
+        requirement = llvm_runtime.runtime_requirements(binary, "linux-x64")
+        floor = str(requirement["glibc_floor"])
+        name = binary.relative_to(directory).as_posix()
+        floors[name] = floor
+        if tuple(map(int, floor.split("."))) > maximum:
+            failures.append(f"{name} requires glibc {floor}")
+    if failures:
+        baseline = ".".join(map(str, maximum))
+        raise ValueError(
+            f"Native package exceeds the glibc {baseline} baseline: "
+            + "; ".join(failures)
+        )
+    return floors
+
+
 def stage_payload(
     publish: Path,
     stage: Path,
@@ -112,6 +140,7 @@ def stage_payload(
     package_version: str,
     runner: Path | None = None,
 ) -> None:
+    llvm_runtime.verify(publish, rid, load=rid == host_rid())
     binary = publish / ("msync.exe" if rid.startswith("win-") else "msync")
     prefix = [str(runner)] if runner else []
     reported = command([*prefix, str(binary), "--version"], capture=True).strip()
@@ -119,6 +148,7 @@ def stage_payload(
         raise ValueError(f"Published executable version mismatch: {reported}")
     copy_file(binary, stage / "bin" / binary.name)
     copy_native_libraries(publish, stage / "bin")
+    copy_file(publish / llvm_runtime.RECEIPT, stage / "bin" / llvm_runtime.RECEIPT)
     docs = stage / "share/doc/msync"
     for license_file in (ROOT / "packaging/licenses/native").rglob("*"):
         if license_file.is_file():
@@ -128,6 +158,30 @@ def stage_payload(
                 / "native-dependencies"
                 / license_file.relative_to(ROOT / "packaging/licenses/native"),
             )
+    copy_file(
+        publish / "LLVM-LICENSE.txt",
+        docs / f"native-dependencies/llvm-{llvm_runtime.VERSION}/LICENSE.txt",
+    )
+    copy_file(
+        publish / llvm_runtime.NOTICES,
+        docs
+        / f"native-dependencies/llvm-{llvm_runtime.VERSION}/THIRD_PARTY_NOTICES.txt",
+    )
+    for kind in ("source", "cmake"):
+        bridge: Path = ROOT / "packaging" / llvm_runtime.CONFIG["bridge"][kind]
+        copy_file(
+            bridge,
+            docs
+            / f"native-dependencies/llvm-{llvm_runtime.VERSION}/msync-bridge"
+            / bridge.name,
+        )
+    orc_bridge: Path = ROOT / "packaging" / llvm_runtime.CONFIG["orc_bridge"]["source"]
+    copy_file(
+        orc_bridge,
+        docs
+        / f"native-dependencies/llvm-{llvm_runtime.VERSION}/msync-bridge"
+        / orc_bridge.name,
+    )
     for relative in tracked_files("vendor/PrettyPrompt"):
         copy_file(
             ROOT / relative,
@@ -265,6 +319,7 @@ def build(
                 str(publish),
             ]
         )
+    llvm_runtime.stage(publish, rid, build=not skip_build)
     stage = ROOT / "artifacts/package" / f"msync-{package_version}-{RID_NAMES[rid]}"
     if stage.exists():
         shutil.rmtree(stage)

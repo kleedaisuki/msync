@@ -24,6 +24,7 @@ public static class EditorCompiler
             parsed.Error?.Diagnostic ?? semantic.Diagnostic)
         {
             SemanticContexts = contexts,
+            Lexemes = parsed.Lexemes,
             RegexSpans = parsed.RegexSpans,
             NumberSpans = parsed.Tokens.Count == 0 ? null
                 : parsed.Tokens.Where(token => token.Kind == TokenKind.Number).Select(token => token.Span).ToArray(),

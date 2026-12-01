@@ -7,7 +7,7 @@ using static Msync.Core.Hpir.HpirWidth;
 
 internal static class HpirCollectionChecks
 {
-    internal static void Run()
+    internal static void Run(bool useLlvm = false, bool useMachine = false)
     {
         SourceSpan allocation = new("hpir-collection-test.msync", 96, 5);
         var entry = new HpirFunction("entry", 48, U64, [],
@@ -57,8 +57,8 @@ internal static class HpirCollectionChecks
         var records = new List<RuntimeTimelineRecord>();
         var profile = new RuntimeProfile(instructionSites: true);
         var options = new ExecutionOptions { Profile = profile, Timeline = new(records.Add, "test") };
-        Require(HpirExecutor.Run(program, options) == Bits(42), "active interior and suspended exact roots survive");
-        Require(HpirExecutor.Run(program) == Bits(42), "collection and transitive trace without recording");
+        Require(Execute(program, options, useLlvm, useMachine) == Bits(42), "active interior and suspended exact roots survive");
+        Require(Execute(program, null, useLlvm, useMachine) == Bits(42), "collection and transitive trace without recording");
 
         var collections = records.Where(static record => record.Name == "hpir.heap.collect").ToArray();
         Require(collections.Length > 1 && collections.All(record => record.Outcome == "ok"
@@ -84,6 +84,14 @@ internal static class HpirCollectionChecks
         Require(samples.Any(sample => sample.Name == "vm.native" && sample.Attributes["allocation.layout"] == "3"
             && sample.Attributes.GetValueOrDefault("source.file") == allocation.Source && sample.Metrics["calls"] == 32),
             "allocation import and concrete layout attribution");
+    }
+
+    private static ulong Execute(HpirProgram program, ExecutionOptions? options, bool useLlvm, bool useMachine)
+    {
+        if (!useLlvm && !useMachine) return HpirExecutor.Run(program, options);
+        using var machine = HpirMachineImage.Compile(program, observe: options?.Profile is not null,
+            timeline: options?.Timeline, useLlvm: useLlvm);
+        return HpirExecutor.RunMachineCandidate(machine, options);
     }
 
     private static HpirInstruction F64(int offset, double value) =>

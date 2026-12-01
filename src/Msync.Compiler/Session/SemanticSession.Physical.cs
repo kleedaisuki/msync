@@ -73,7 +73,7 @@ internal sealed partial class SemanticSession
 
     private static SemanticValue ReadScalar(BoundProgram program, HpirSessionValue value)
     {
-        if (value.RequiresDemand) return new(program.Hir.Type(TypeRef.String), HirNodeId.None);
+        if (value.RequiresDemand) return new(program.Hir.Type(new TypeRef(value.Kind)), HirNodeId.None);
         if (value.Kind == TypeKind.Type)
             return new(program.Hir.Type(TypeRef.Type), HirNodeId.None, DenotedType: program.Hir.Type(value.Type!));
         if (value.Path is { } path)

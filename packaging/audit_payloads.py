@@ -10,8 +10,13 @@ import subprocess
 import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from build import version as package_version
+from llvm_runtime import CONFIG as LLVM_CONFIG
+from llvm_runtime import FILENAMES as LLVM_FILENAMES
+from llvm_runtime import VERSION as LLVM_VERSION
+from llvm_runtime import bridge_identity, orc_bridge_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -105,9 +110,35 @@ def audit_native(
         )
         counts["crlf_variants"] += 1
     binary = "bin/msync.exe" if windows else "bin/msync"
+    llvm: dict[str, Any] = json.loads(files["bin/llvm-runtime.json"])
+    rid: str = str(llvm["rid"])
+    assert rid in LLVM_FILENAMES and rid.startswith("win-" if windows else "linux-"), (archive.name, rid)
+    assert llvm["version"] == LLVM_VERSION, (archive.name, llvm)
+    assert llvm["source_sha256"] == LLVM_CONFIG["sha256"], archive.name
+    assert llvm["bridge"] == bridge_identity(), archive.name
+    assert llvm["probe"]["sha256_bridge"]["available"] is True, archive.name
+    assert llvm["orc_bridge"] == orc_bridge_identity(), archive.name
+    assert llvm["probe"]["orc_bridge"]["available"] is True, archive.name
+    for kind in ("source", "cmake"):
+        filename: str = PurePosixPath(LLVM_CONFIG["bridge"][kind]).name
+        content: bytes = files[f"share/doc/msync/native-dependencies/llvm-{LLVM_VERSION}/msync-bridge/{filename}"]
+        assert digest(content) == llvm["bridge"][kind + "_sha256"], archive.name
+    orc_source: str = PurePosixPath(LLVM_CONFIG["orc_bridge"]["source"]).name
+    orc_content: bytes = files[f"share/doc/msync/native-dependencies/llvm-{LLVM_VERSION}/msync-bridge/{orc_source}"]
+    assert digest(orc_content) == llvm["orc_bridge"]["source_sha256"], archive.name
+    library: bytes = files["bin/" + LLVM_FILENAMES[rid]]
+    assert llvm["library_sha256"] == digest(library), archive.name
+    assert llvm["library_bytes"] == len(library), archive.name
+    assert files[f"share/doc/msync/native-dependencies/llvm-{LLVM_VERSION}/LICENSE.txt"], archive.name
+    assert files[f"share/doc/msync/native-dependencies/llvm-{LLVM_VERSION}/THIRD_PARTY_NOTICES.txt"], archive.name
     return {
         "manifest_entries": len(manifest),
         "binary_sha256": digest(files[binary]),
+        "llvm_version": LLVM_VERSION,
+        "llvm_sha256": digest(library),
+        "llvm_bytes": len(library),
+        "llvm_bridge_abi": llvm["bridge"]["abi"],
+        "llvm_orc_bridge_abi": llvm["orc_bridge"]["abi"],
         **counts,
     }
 

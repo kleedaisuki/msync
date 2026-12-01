@@ -4,6 +4,22 @@ These notices accompany dependencies of the Native AOT product. The editor
 extension has its own corresponding dependency notices.
 
 - Tomlyn 2.10.1: [license at the package's recorded source commit](https://github.com/xoofx/Tomlyn/blob/6cc82dd23a2c0aefb858f92a51c1b184e2812103/license.txt).
+- LLVM 22.1.8: Apache-2.0 with LLVM exceptions, built from the pinned
+  [official source archive](https://github.com/llvm/llvm-project/releases/tag/llvmorg-22.1.8).
+  `packaging/llvm-runtime.json` records its exact SHA-256. The package includes
+  the archive's `llvm/LICENSE.TXT`, and `bin/llvm-runtime.json` records the
+  target-native sidecar hash and source/build identity. LLVM is a native
+  library dependency, not an installed compiler requirement.
+  `THIRD_PARTY_NOTICES.txt` preserves the pinned support library's source-carried
+  BLAKE3, regular-expression, xxHash, hashing and Unicode conversion notices.
+  The msync build adds an optional versioned SHA-256 C bridge without patching
+  upstream sources. Its GPL-3.0-only wrapper and CMake injection source ship
+  under `llvm-22.1.8/msync-bridge/`; the receipt identifies their exact hashes.
+  GNU/Linux builds statically link the build host's GNU C++ standard library;
+  its GPLv3 and GCC Runtime Library Exception texts are included under
+  `llvm-22.1.8/`. This does not change the license of independently compiled
+  msync code. Windows builds use the static Visual C++ runtime already
+  covered by the matching SDK/toolchain notices.
 - PrettyPrompt 6.0.5: MPL-2.0 [license and corresponding source at the package's recorded commit](https://github.com/waf/PrettyPrompt/tree/b7bbd3da5fbc1af53d1e0e6977ce43760a138ca1).
   The product vendors this exact upstream revision with a narrow optional inline
   hint callback rendered by the same editor. The modified MPL-2.0 source, project

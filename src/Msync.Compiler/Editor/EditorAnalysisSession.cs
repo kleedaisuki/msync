@@ -22,9 +22,9 @@ public sealed class EditorAnalysisSession(string sourceName)
             trace?.Report(new("editor.revision.reused", CompilationTrace.UnixNow(), 0, 0, CompilationOutcome.Ok, Aggregated: true));
             return current.Analysis;
         }
-        var parsed = trace is null ? Parser.ParseForEditor(source, sourceName, cancellationToken)
+        var parsed = trace is null ? Parser.ParseForEditor(source, sourceName, cancellationToken, captureLexemes: true)
             : trace.MeasureDetailed("editor.parse", (source, sourceName, cancellationToken, trace),
-                static state => Parser.ParseForEditor(state.source, state.sourceName, state.cancellationToken, state.trace.Detail),
+                static state => Parser.ParseForEditor(state.source, state.sourceName, state.cancellationToken, state.trace.Detail, captureLexemes: true),
                 metrics: static result => new Dictionary<string, ulong>
                 { ["statements"] = (ulong)result.Document.Statements.Count, ["diagnostics"] = result.Error is null ? 0UL : 1UL });
         var mapping = latest is { Semantic: { Diagnostic: null } } previous
@@ -53,8 +53,9 @@ public sealed class EditorAnalysisSession(string sourceName)
                 if (incremental is not null)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    latest = new(source, parsed, null, incremental);
-                    return incremental;
+                    EditorAnalysis revision = incremental with { Lexemes = parsed.Lexemes };
+                    latest = new(source, parsed, null, revision);
+                    return revision;
                 }
                 prefixRejected = true;
             }

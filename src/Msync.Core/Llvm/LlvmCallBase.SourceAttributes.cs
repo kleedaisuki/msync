@@ -36,7 +36,7 @@ public abstract partial class LlvmCallBase
     public void RemoveParamAttr(int index, LlvmAttributeKind attribute) => SetParamAttributes(index, GetParamAttributes(index).Remove(attribute));
     public bool ParamHasAttr(int index, LlvmAttributeKind attribute)
     {
-        if (GetParamAttributes(index).Has(attribute)) return true;
+        if (LlvmParameterAttributes.Has(parameterAttributes, index, attribute, Context.NameTrace)) return true;
         if (CalledFunction?.ParamHasAttr(index, attribute) != true) return false;
         return attribute switch
         {
@@ -101,11 +101,9 @@ public abstract partial class LlvmCallBase
     public LlvmFPClassTest GetRetNoFPClass() => ReturnAttributes.NoFPClass | (CalledFunction?.ReturnAttributes.NoFPClass ?? LlvmFPClassTest.None);
     public LlvmValue? GetReturnedArgOperand()
     {
-        for (int index = 0; index < ArgumentCount; ++index)
-            if (GetParamAttributes(index).Returned) return GetArgument(index);
-        for (int index = 0; index < ArgumentCount; ++index)
-            if (CalledFunction?.GetParamAttributes(index).Returned == true) return GetArgument(index);
-        return null;
+        int index = LlvmParameterAttributes.FirstReturned(parameterAttributes, ArgumentCount, Context.NameTrace);
+        if (index < 0) index = CalledFunction?.FindReturnedArgument(ArgumentCount) ?? -1;
+        return index < 0 ? null : GetArgument(index);
     }
     public bool ReturnDoesNotAlias() => ReturnAttributes.Has(LlvmAttributeKind.NoAlias);
     public LlvmConstantRange? GetRange()

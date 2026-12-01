@@ -38,15 +38,25 @@ internal static unsafe partial class HpirExecutor
     }
 
     internal static double ParseNumber(nint address, HpirDiagnostics diagnostics, int function, int pc,
-        RuntimeProfile.HpirFunctionCensus? counts)
+        RuntimeProfile.HpirFunctionCensus? counts, HpirDiagnosticOrigin? origin = null)
     {
-        if (address == 0) throw new MsyncException("Cannot cast Null to Number. Handle Null first.", diagnostics.Source(function, pc))
-        { DiagnosticCode = "E0300" };
-        ReadOnlySpan<char> text = HpirTextStorage.Read(address);
-        NumberTextPath path = ScalarNumberText.Parse(text, out double result);
-        counts?.NumberTextParse(path);
-        if (path != NumberTextPath.Invalid) return result;
-        throw ScalarCastFailure("String", text.ToString(), "Number", NumberCastHelp, diagnostics, function, pc);
+        using RuntimeTimelineScope? trace = diagnostics.BeginScalarParse(HpirService.ParseF64, function, pc, origin);
+        try
+        {
+            if (address == 0) throw new MsyncException("Cannot cast Null to Number. Handle Null first.",
+                origin is { } remembered ? remembered.Source : diagnostics.Source(function, pc)) { DiagnosticCode = "E0300" };
+            ReadOnlySpan<char> text = HpirTextStorage.Read(address);
+            NumberTextPath path = ScalarNumberText.Parse(text, out double result);
+            counts?.NumberTextParse(path);
+            trace?.SetMetric("parse.utf16_units", text.Length);
+            trace?.SetAttribute("parse.path", path switch
+            {
+                NumberTextPath.ShortInteger => "short-integer", NumberTextPath.General => "general", _ => "invalid"
+            });
+            if (path != NumberTextPath.Invalid) return result;
+            throw ScalarCastFailure("String", text.ToString(), "Number", NumberCastHelp, diagnostics, function, pc, origin);
+        }
+        catch (Exception error) when (trace is not null) { trace.Fail(error); throw; }
     }
 
     private static void WriteText(HpirTextOutput output, nint address, int function, int pc, HpirDiagnostics diagnostics,

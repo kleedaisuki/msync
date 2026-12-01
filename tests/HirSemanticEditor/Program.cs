@@ -7,6 +7,20 @@ void Require(bool condition, string reason)
     if (!condition) throw new InvalidOperationException(reason);
 }
 
+if (args.Contains("--context-selection", StringComparer.Ordinal))
+{
+    ContextSelectionChecks.Run(Require);
+    Console.WriteLine($"PASS {checks} context selection contracts");
+    return;
+}
+
+if (args.Contains("--occurrence-selection", StringComparer.Ordinal))
+{
+    OccurrenceSelectionChecks.Run(Require);
+    Console.WriteLine($"PASS {checks} occurrence selection contracts");
+    return;
+}
+
 if (args.Contains("--bound-results", StringComparer.Ordinal))
 {
     BoundResultChecks.Run(Require);

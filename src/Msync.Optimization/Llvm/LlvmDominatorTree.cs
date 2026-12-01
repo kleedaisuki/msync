@@ -124,7 +124,7 @@ public sealed partial class LlvmDominatorTree
     }
     public static IEnumerable<LlvmBasicBlock> Predecessors(LlvmBasicBlock block)
     {
-        foreach (LlvmUse use in block.Uses)
+        foreach (LlvmUse use in block.UseEdges)
         {
             Debug.Assert(use.User is LlvmInstruction { IsTerminator: true });
             yield return ((LlvmInstruction)use.User).Parent!;

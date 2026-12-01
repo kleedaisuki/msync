@@ -10,8 +10,10 @@ locale-dependent operations.
 
 Keep the extracted package in a stable per-user directory, for example
 `~/.local/opt/msync-0.9.0-linux-x86_64`. Keep the complete `bin/` payload together:
-`libe_sqlite3.so` is a runtime dependency and must remain beside `msync`, including
-when telemetry is enabled later. Copying only the executable loses that library.
+`libe_sqlite3.so` and the pinned `libLLVM.so.22.1` are native runtime dependencies
+and remain beside `msync`, together with `llvm-runtime.json`. LLVM supplies the
+optimizing guest JIT; its C++ runtime is linked into that sidecar. No system LLVM
+toolchain is needed. Copying only the executable loses this native payload.
 Create a command symlink and ensure `~/.local/bin` is on PATH:
 
 ```sh

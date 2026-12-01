@@ -23,6 +23,7 @@ internal sealed partial class HpirMachineImage
             Memory(0x83, 7, Context, State.CancelOffset);
             Emit(0);
             boundaries.Add((Conditional(0x85), pc));
+            if (InlineLeaf(pc, op, call, counter)) return;
             bool local = Local(call.Target);
             nint cached = local ? 0 : image.Target(call.Target);
             if (!local && cached == 0)

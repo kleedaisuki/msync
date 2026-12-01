@@ -66,7 +66,7 @@ public sealed partial class LlvmDominatorTree
             }
             if (inverse)
             {
-                foreach (var predecessor in Predecessors(block)) yield return predecessor;
+                foreach (var predecessor in PredecessorEdges(block, Metrics)) yield return predecessor;
                 yield break;
             }
             var terminator = block.GetTerminator();
@@ -185,6 +185,15 @@ public sealed partial class LlvmDominatorTree
         }
         private void FullDFS()
         {
+            // Trivial-root discovery already used this exact root order and inverse CFG.
+            // Nontrivial root selection clears its provisional numbering before returning.
+            if (numToNode.Count != 0)
+            {
+                Debug.Assert(Tree.IsPostDominator);
+                Count("dfs.root_discovery.reused");
+                Count("dfs.root_discovery.nodes_reused", (ulong)numToNode.Count - 1);
+                return;
+            }
             if (!Tree.IsPostDominator)
             {
                 RunDFS(Tree.Roots[0], 0, 0);

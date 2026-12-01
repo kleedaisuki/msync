@@ -143,14 +143,25 @@ internal sealed class EditorSemanticIndex(SemanticObservationView view,
 
     private SemanticVisibility[] ContextsAt(int offset)
     {
-        var containing = view.Contexts.Where(item => item.Owner.Start <= offset
-            && (offset < item.Owner.End || item.IncludesEnd && offset == item.Owner.End)
-            && item.Point <= offset).ToArray();
-        if (containing.Length == 0) return [];
-        int width = containing.Min(item => item.Owner.Length);
-        int point = containing.Where(item => item.Owner.Length == width).Max(item => item.Point);
-        var selected = containing.Where(item => item.Owner.Length == width && item.Point == point).ToArray();
-        return selected.Any(item => item.Concrete) ? selected.Where(item => item.Concrete).ToArray() : selected;
+        List<SemanticVisibility>? selected = null;
+        int width = int.MaxValue, point = int.MinValue;
+        bool concrete = false;
+        foreach (var item in view.Contexts)
+        {
+            if (item.Owner.Start > offset || item.Point > offset
+                || offset > item.Owner.End || offset == item.Owner.End && !item.IncludesEnd) continue;
+            if (item.Owner.Length > width || item.Owner.Length == width && item.Point < point) continue;
+            if (selected is null || item.Owner.Length < width || item.Point > point || item.Concrete && !concrete)
+            {
+                selected ??= [];
+                selected.Clear();
+                width = item.Owner.Length;
+                point = item.Point;
+                concrete = item.Concrete;
+            }
+            if (!concrete || item.Concrete) selected.Add(item);
+        }
+        return selected?.ToArray() ?? [];
     }
 
     private SemanticReceiver[] ReceiversAt(int offset)

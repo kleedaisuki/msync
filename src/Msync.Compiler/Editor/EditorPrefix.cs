@@ -102,7 +102,7 @@ internal sealed class EditorPrefix(string text, int statementCount, BoundProgram
         Seed? captured = Capture(bound, analyzer, instances, trace);
         if (captured is null) return null;
         EditorAnalysis prefixProjection = EditorCompiler.ProjectSemantic(prefixText, sourceName, prefix,
-            new(observations.Freeze(), null));
+            new(observations.Freeze(trace), null));
         return new(prefixText, matching, bound, captured.Facts, instances, prefixProjection);
     }
 
@@ -144,7 +144,7 @@ internal sealed class EditorPrefix(string text, int statementCount, BoundProgram
             return null;
         }
         catch (CompileException error) { diagnostic ??= error.Diagnostic; }
-        var analysis = EditorCompiler.ProjectSemantic(source, sourceName, suffix, new(observations.Freeze(), diagnostic));
+        var analysis = EditorCompiler.ProjectSemantic(source, sourceName, suffix, new(observations.Freeze(trace), diagnostic));
         return EditorAnalysis.Join(projection, analysis, text.Length, sourceName, source);
     }
 

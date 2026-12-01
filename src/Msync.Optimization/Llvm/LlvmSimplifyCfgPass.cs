@@ -97,6 +97,10 @@ public static class LlvmSimplifyCfgPass
             foreach (LlvmBasicBlock header in FindBackedges().Select(edge => edge.To).Distinct()) headers.Add(new(header));
             try
             {
+                // Only scratch is reused. Each RunBlock obtains fresh CFG facts and source context.
+                var simplify = new LlvmSimplifyCfg.Work(function.Parent!.DataLayout, target, updater,
+                    options, headers, trace, tuning ?? new());
+                Count("block_workers.created");
                 bool changed = false, local = true;
                 int iteration = 0;
                 while (local)
@@ -110,7 +114,7 @@ public static class LlvmSimplifyCfgPass
                         Debug.Assert(updater?.IsBlockPendingDeletion(block) != true);
                         while (next is not null && updater?.IsBlockPendingDeletion(next) == true) next = next.NextNode;
                         Count("blocks.visited");
-                        if (!LlvmSimplifyCfg.SimplifyCFG(block, target, updater, options, headers, trace, tuning)) continue;
+                        if (!simplify.RunBlock(block)) continue;
                         local = true; Count("blocks.simplified");
                     }
                     changed |= local;

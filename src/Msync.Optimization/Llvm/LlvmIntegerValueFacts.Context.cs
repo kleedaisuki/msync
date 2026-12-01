@@ -9,15 +9,19 @@ public static partial class LlvmKnownBitsAnalysis
 {
     private static bool ConditionExcludesZero(LlvmValue condition, LlvmValue value, bool isTrue)
     {
-        if (condition is not LlvmICmpInstruction comparison) return false;
-        var predicate = comparison.Predicate;
-        LlvmValue other;
-        if (ReferenceEquals(comparison.Left, value)) other = comparison.Right;
-        else if (ReferenceEquals(comparison.Right, value))
-        { other = comparison.Left; predicate = LlvmCmpInstruction.GetSwappedPredicate(predicate); }
-        else return false;
-        if (!isTrue) predicate = LlvmCmpInstruction.GetInversePredicate(predicate);
-        return ComparisonExcludesZero(predicate, other);
+        return condition is LlvmICmpInstruction comparison &&
+            TryComparedOperand(comparison, value, out LlvmCmpPredicate predicate) is { } other &&
+            ComparisonExcludesZero(isTrue ? predicate : LlvmCmpInstruction.GetInversePredicate(predicate), other);
+    }
+
+    private static LlvmValue? TryComparedOperand(LlvmICmpInstruction comparison, LlvmValue value,
+        out LlvmCmpPredicate predicate)
+    {
+        predicate = comparison.Predicate;
+        if (ReferenceEquals(comparison.Left, value)) return comparison.Right;
+        if (!ReferenceEquals(comparison.Right, value)) return null;
+        predicate = LlvmCmpInstruction.GetSwappedPredicate(predicate);
+        return comparison.Left;
     }
     private static bool ComparisonExcludesZero(LlvmCmpPredicate predicate, LlvmValue other)
     {
@@ -27,33 +31,52 @@ public static partial class LlvmKnownBitsAnalysis
     }
 
     private static bool IsNonZeroFromDominatingCondition(LlvmValue value, LlvmInstruction? context,
-        LlvmDominatorTree? tree, Dictionary<string, ulong>? metrics, bool useInstructionInfo, LlvmAssumptionCache? assumptions, bool allowEphemerals, LlvmDomConditionCache? conditions = null, LlvmCondContext? condContext = null)
+        LlvmDominatorTree? tree, Dictionary<string, ulong>? metrics, bool allowEphemerals)
     {
         if (context?.Parent is null || tree is null) return false;
+        bool memoryAccessMayProve = value.Type is LlvmPointerType { AddressSpace: 0 };
         int uses = 0;
-        foreach (var use in value.Uses)
+        foreach (var use in value.UseEdges)
         {
             if (uses++ >= 20) { Count(metrics, "value_facts.nonzero.dom_use_limit"); break; }
             Count(metrics, "value_facts.nonzero.dom_uses");
             if (use.User is not LlvmInstruction instruction) continue;
-            if (value.Type is LlvmPointerType { AddressSpace: 0 } &&
-                ((instruction is LlvmLoadInstruction load && ReferenceEquals(load.PointerOperand, value)) ||
-                 (instruction is LlvmStoreInstruction store && ReferenceEquals(store.PointerOperand, value))) && tree.Dominates(instruction, context)) return true;
-            if (instruction is LlvmBinaryOperator { Opcode: LlvmOpcode.SDiv or LlvmOpcode.UDiv or LlvmOpcode.SRem or LlvmOpcode.URem } div &&
-                ReferenceEquals(div.Right, value) && LlvmValueTracking.IsValidAssumeForContext(instruction, context, tree, allowEphemerals, metrics)) return true;
             bool nonZeroIfTrue;
-            if (ConditionExcludesZero(instruction, value, true)) nonZeroIfTrue = true;
-            else if (ConditionExcludesZero(instruction, value, false)) nonZeroIfTrue = false;
-            else if (instruction is LlvmCastInstruction { Opcode: LlvmOpcode.Trunc } trunc && trunc.Type.IsIntegerTy(1) && ReferenceEquals(trunc.Operand, value)) nonZeroIfTrue = true;
-            else continue;
+            switch (instruction.Opcode)
+            {
+                case LlvmOpcode.Load when memoryAccessMayProve && instruction is LlvmLoadInstruction load &&
+                    ReferenceEquals(load.PointerOperand, value) && tree.Dominates(load, context):
+                case LlvmOpcode.Store when memoryAccessMayProve && instruction is LlvmStoreInstruction store &&
+                    ReferenceEquals(store.PointerOperand, value) && tree.Dominates(store, context):
+                    return true;
+                case LlvmOpcode.SDiv or LlvmOpcode.UDiv or LlvmOpcode.SRem or LlvmOpcode.URem when
+                    instruction is LlvmBinaryOperator div && ReferenceEquals(div.Right, value) &&
+                    LlvmValueTracking.IsValidAssumeForContext(div, context, tree, allowEphemerals, metrics):
+                    return true;
+                case LlvmOpcode.ICmp when instruction is LlvmICmpInstruction comparison &&
+                    TryComparedOperand(comparison, value, out LlvmCmpPredicate predicate) is { } other:
+                    Count(metrics, "value_facts.nonzero.dom_comparisons");
+                    nonZeroIfTrue = ComparisonExcludesZero(predicate, other);
+                    if (!nonZeroIfTrue && !ComparisonExcludesZero(LlvmCmpInstruction.GetInversePredicate(predicate), other))
+                        continue;
+                    break;
+                case LlvmOpcode.Trunc when instruction is LlvmCastInstruction trunc &&
+                    trunc.Type.IsIntegerTy(1) && ReferenceEquals(trunc.Operand, value):
+                    nonZeroIfTrue = true;
+                    break;
+                default:
+                    continue;
+            }
             var work = new Stack<LlvmUser>();
             var visited = new HashSet<LlvmUser>(ReferenceEqualityComparer.Instance);
-            foreach (var user in instruction.Users) if (visited.Add(user)) work.Push(user);
+            foreach (var edge in instruction.UseEdges)
+                if (visited.Add(edge.User)) work.Push(edge.User);
             while (work.TryPop(out var user))
             {
                 if (nonZeroIfTrue && IsLogicalAnd(user))
                 {
-                    foreach (var next in user.Users) if (visited.Add(next)) work.Push(next);
+                    foreach (var edge in user.UseEdges)
+                        if (visited.Add(edge.User)) work.Push(edge.User);
                     continue;
                 }
                 if (user is LlvmCondBrInstruction branch && tree.DominatesEdge(branch.Parent!, branch.GetSuccessor(nonZeroIfTrue ? 0 : 1), context.Parent))

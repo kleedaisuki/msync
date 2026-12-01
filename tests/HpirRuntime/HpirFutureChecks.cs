@@ -7,9 +7,31 @@ internal static class HpirFutureChecks
 {
     internal static void Run()
     {
+        ReadyDemandLayout();
         ResolveTypedDag();
         DeepChain();
         CancelAndReport();
+    }
+
+    private static unsafe void ReadyDemandLayout()
+    {
+        using var heap = new HpirHeap([HpirFuture.CompletionLayout<double>(), HpirFuture.CompletionLayout<byte>()]);
+        nint number = heap.Allocate(0).Address;
+        const ulong payload = 0xfff8000012345678;
+        HpirFuture.PublishNumber(number, new(0, BitConverter.UInt64BitsToDouble(payload)));
+        Require(HpirFuture.TryReady<ulong>(number, out ulong value) && value == payload,
+            "Ready Number demand preserves raw binary64 payloads without resolving work.");
+        Require(*((byte*)number + HpirFuture.OperationOffset) == (byte)HpirFutureOperation.Ready
+            && *(ulong*)((byte*)number + HpirFuture.PayloadOffset) == payload,
+            "Machine selection uses the same authoritative completion layout as typed publication.");
+        nint boolean = heap.Allocate(1).Address;
+        HpirFuture.PublishBool(boolean, new(0, 1));
+        Require(HpirFuture.TryReady<byte>(boolean, out byte truth) && truth == 1
+            && *((byte*)boolean + HpirFuture.PayloadOffset) == 1,
+            "Bool and Number completions share the payload offset, not a boxed carrier.");
+        HpirFuture.PublishBool(boolean, HpirHostResult<byte>.Pending(23));
+        Require(!HpirFuture.TryReady<byte>(boolean, out _),
+            "Ready inspection neither observes nor changes an unfinished producer.");
     }
 
     private static void ResolveTypedDag()

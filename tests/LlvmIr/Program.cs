@@ -159,7 +159,7 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--foundations-only")
         {
             Console.WriteLine(JsonSerializer.Serialize(new { status = "passed",
-                attributes = CoreAttributeProperties.Run(), conditions = CondContextChecks.Run(),
+                attributes = CoreAttributeProperties.Run(), operandViews = InstructionOperandViewProperties.Run(), conditions = CondContextChecks.Run(),
                 dominanceConditions = DomConditionCacheProperties.Run(), layout = SroaLayoutProperties.Run(),
                 alignment = LocalAlignmentProperties.Run(),
                 floats = ApFloatFormatProperties.Run(), vectors = VectorIrProperties.Run(),

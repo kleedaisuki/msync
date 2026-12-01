@@ -416,7 +416,12 @@ public static partial class LlvmHpirLowerer
         }
 
         private void CollectWords(LlvmInstruction call, int snapshot, bool reference,
-            Func<int, (int Input, int Root)> pullItem, Func<LlvmInstruction, int, int, int> project)
+            Func<int, (int Input, int Root)> pullItem, Func<LlvmInstruction, int, int, int> project) =>
+            CollectItems(call, snapshot, sizeof(ulong), [], pullItem, project, reference: reference);
+
+        private void CollectItems(LlvmInstruction call, int snapshot, int elementBytes, Geometry.Leaf[] leaves,
+            Func<int, (int Input, int Root)> pullItem, Func<LlvmInstruction, int, int, int> project,
+            int growImport = -1, bool reference = false)
         {
             var source = call.Source;
             int data = Reserve(8, 8), length = Reserve(8, 8), capacity = Reserve(8, 8);
@@ -427,7 +432,7 @@ public static partial class LlvmHpirLowerer
             Add(new(HpirOp.ConstU64, capacity), source);
             Add(new(HpirOp.ConstU64, one, Immediate: 1), source);
             Add(new(HpirOp.ConstU64, initial, Immediate: 16), source);
-            Add(new(HpirOp.ConstU64, stride, Immediate: 8), source);
+            Add(new(HpirOp.ConstU64, stride, Immediate: elementBytes), source);
 
             int pull = code.Count;
             var (input, root) = pullItem(available);
@@ -440,10 +445,11 @@ public static partial class LlvmHpirLowerer
             Add(new(HpirOp.CopyU64, capacity, initial), source);
             int grow = code.Count;
             LinkCursorBranch(useInitial, grow - 1, grow);
-            transformBufferRoots.Add(grow, (snapshot, root));
+            transformBufferRoots.Add(grow, (snapshot, leaves.Length == 0 ? root : -1));
+            if (leaves.Length != 0) RecordPipelineRoots(grow, item: root, leaves: leaves);
             RangeSourcePoint(source);
-            EmitCall(call, ~geometry.TransformImport(HpirService.RangeBufferGrow, reference: reference), data,
-                [data, length, capacity]);
+            if (growImport < 0) growImport = geometry.TransformImport(HpirService.RangeBufferGrow, reference: reference);
+            EmitCall(call, ~growImport, data, [data, length, capacity]);
             Copy(HpirWidth.U64, Indirect(snapshot, HpirTransformImports.VectorData, call), data, source);
 
             LinkCursorBranch(hasRoom, code.Count, hasRoom + 1);
@@ -451,7 +457,10 @@ public static partial class LlvmHpirLowerer
             int address = Reserve(8, 8);
             Add(new(HpirOp.MulU64, address, length, stride), source);
             Add(new(HpirOp.AddPointer, address, data, address), source);
-            Add(new(HpirOp.CopyU64, ~address, item), source);
+            if (leaves.Length == 0) Add(new(HpirOp.CopyU64, ~address, item), source);
+            else
+                foreach (var leaf in leaves)
+                    Copy(Width(leaf.Type), Indirect(address, leaf.Offset, call), item + leaf.Offset, source);
             Add(new(HpirOp.AddU64, length, length, one), source);
             Add(new(HpirOp.Jump, A: pull), source);
             LinkCursorBranch(hasItem, hasItem + 1, code.Count);

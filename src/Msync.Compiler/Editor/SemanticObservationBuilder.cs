@@ -22,9 +22,12 @@ internal sealed partial class SemanticObservationBuilder
     private readonly Dictionary<(SemanticValue, SemanticScope?), SemanticValueId> valueIds = new(new ValueIdentityComparer());
     private readonly Dictionary<(HirNodeId, HirFunctionId), SemanticValueId> nodeValues = [];
     private readonly Dictionary<HirNodeId, SemanticValueId> typedValues = [];
-    private readonly Dictionary<HirLocationId, HirNodeId> initializers = [];
-    private readonly Dictionary<HirTemplateId, HirSourceRange> templateOrigins = [];
+    private readonly SessionIndex initializerIndex;
+    private readonly CompilationTrace? initializerTrace;
+    private readonly Dictionary<HirLocationId, HirNodeId> initializers;
+    private readonly Dictionary<HirTemplateId, HirSourceRange> templateOrigins;
     private readonly int initializerNodeCount;
+    private int initializerNodesScanned, initializerNodesReused;
     private bool initializersIndexed;
     private readonly Dictionary<HirLocationId, SemanticValue> boundValues = [];
     private readonly SemanticAnalyzer projection;
@@ -46,12 +49,17 @@ internal sealed partial class SemanticObservationBuilder
     public SemanticObservationBuilder(BoundProgram program, CancellationToken cancellationToken = default)
         : this(program, cancellationToken, indexSource: true) { }
 
-    private SemanticObservationBuilder(BoundProgram program, CancellationToken cancellationToken, bool indexSource)
+    private SemanticObservationBuilder(BoundProgram program, CancellationToken cancellationToken, bool indexSource,
+        SessionIndex? sessionIndex = null, int? acceptedNodeCount = null, CompilationTrace? initializerTrace = null)
     {
         this.program = program;
         projection = new(program);
         this.cancellationToken = cancellationToken;
-        initializerNodeCount = program.Hir.Nodes.Count;
+        initializerNodeCount = acceptedNodeCount ?? program.Hir.Nodes.Count;
+        initializerIndex = sessionIndex ?? new();
+        this.initializerTrace = initializerTrace;
+        initializers = initializerIndex.Initializers;
+        templateOrigins = initializerIndex.TemplateOrigins;
         source = program.Node(program.Body).Source.Source;
         before = indexSource ? program.Visibility.Where(item => !item.After && item.Owner.Source == source)
             .GroupBy(item => item.Anchor).ToDictionary(group => group.Key, group => group.ToArray()) : [];
@@ -73,17 +81,19 @@ internal sealed partial class SemanticObservationBuilder
     {
         if (initializersIndexed) return;
         initializersIndexed = true;
-        for (int index = 0; index < initializerNodeCount; index++)
-        {
-            HirNode node = program.Hir.Nodes[index];
-            if (node.Kind is HirKind.Scope or HirKind.AllocateScope && program.Hir.Scopes[node.Data].Self is { } self)
-                initializers.TryAdd(self, new(index));
-            if (node.Kind != HirKind.Declare || node.Children.Count == 0) continue;
-            HirNodeId initializer = program.Hir.Edges[node.Children.Start];
-            initializers[new(node.Data)] = initializer;
-            if (program.Node(initializer) is { Kind: HirKind.TemplateClosure } closure)
-                templateOrigins.TryAdd(program.Hir.TemplateClosures[closure.Data].Template, node.Source);
-        }
+        initializerNodesReused = initializerIndex.Nodes;
+        initializerNodesScanned = initializerTrace is null ? initializerIndex.Extend(program.Hir, initializerNodeCount)
+            : initializerTrace.MeasureDetailed("compiler.session.describe.initializers",
+                (index: initializerIndex, hir: program.Hir, end: initializerNodeCount),
+                static state => state.index.Extend(state.hir, state.end),
+                attributes: new Dictionary<string, string> { ["source.file"] = program.Hir.Sources[source.Value].Name },
+                metrics: scanned => new Dictionary<string, ulong>
+                {
+                    ["nodes.scanned"] = (ulong)scanned,
+                    ["nodes.reused"] = (ulong)initializerNodesReused,
+                    ["nodes.accepted"] = (ulong)initializerNodeCount,
+                    ["cache.hit"] = scanned == 0 ? 1UL : 0UL
+                });
     }
 
     public void BeforeNode(HirNodeId original, SemanticContext context)
@@ -133,7 +143,13 @@ internal sealed partial class SemanticObservationBuilder
             foreach (var item in completed) RecordContext(item, context, concrete: true);
     }
 
-    public SemanticObservationView Freeze()
+    public SemanticObservationView Freeze(CompilationTrace? trace = null) => trace?.Detail is not { } detail
+        ? FreezeCore(null)
+        : detail.MeasureDetailed("editor.observation.freeze", (builder: this, detail),
+            static state => state.builder.FreezeCore(state.detail),
+            attributes: new Dictionary<string, string> { ["source.file"] = program.Hir.Sources[source.Value].Name });
+
+    private SemanticObservationView FreezeCore(CompilationTrace? trace)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Uninstantiated generic bodies already have bound names and type variables.
@@ -142,14 +158,14 @@ internal sealed partial class SemanticObservationBuilder
         foreach (var item in program.Visibility)
             if (item.Owner.Source == source && !recorded.Contains(item))
                 RecordContext(item, generic, concrete: false);
-        var required = contexts.SelectMany(item => item.Visibility.Bindings.Values)
-            .Concat(imports.SelectMany(item => item.Bindings.Values))
-            .Concat(uses.Values.SelectMany(group => group).Select(use => use.Location)).ToHashSet();
+        var required = trace is null ? RequiredForeignDeclarations(null)
+            : trace.MeasureDetailed("editor.observation.foreign_declarations", (builder: this, trace),
+                static state => state.builder.RequiredForeignDeclarations(state.trace));
         var definitions = ImmutableDictionary.CreateBuilder<HirLocationId, SemanticBindingView>();
         foreach (var declaration in program.Declarations)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (declaration.Source.Source != source && !required.Contains(declaration.Location)) continue;
+            if (declaration.Source.Source != source && required?.Contains(declaration.Location) != true) continue;
             SemanticValue value = BoundValue(declaration.Location);
             definitions.Add(declaration.Location, new(declaration.Name, declaration.Location,
                 Value(value, generic), Parameter(declaration.Location)));
@@ -205,9 +221,74 @@ internal sealed partial class SemanticObservationBuilder
             ConceptNames = ConceptNames(),
             AssociatedTypes = AssociatedTypes()
         };
+        trace?.Metric("visibility.snapshots", visible.Length);
+        trace?.Metric("declarations.projected", declarations.Count);
+        trace?.Metric("observations.projected", observations.Count);
+        trace?.Metric("values.projected", values.Count);
         return new(tables, source, values.ToImmutableArray(), observations.ToImmutableArray(),
             visible, receivers.ToImmutableArray(), pathOwners.ToImmutableArray(),
             imported, references.ToImmutableArray());
+    }
+
+    private HashSet<HirLocationId>? RequiredForeignDeclarations(CompilationTrace? trace)
+    {
+        HashSet<HirLocationId>? candidates = null;
+        if (program.Hir.Sources.Count > 1)
+            foreach (var declaration in program.Declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (declaration.Source.Source != source) (candidates ??= []).Add(declaration.Location);
+            }
+        trace?.Metric("declarations.candidates", candidates?.Count ?? 0);
+        if (candidates is not { } remaining)
+        {
+            trace?.Metric("scopes.skipped.single_source", contexts.Count + imports.Count);
+            return null;
+        }
+
+        // Definitions in this source are materialized anyway; only inherited
+        // or external locations need proof of reachability. Once every foreign
+        // declaration is found (e.g. the opening snapshot of an append), later
+        // persistent lexical maps cannot contribute anything new.
+        HashSet<HirLocationId> required = [];
+        int scopes = 0, bindings = 0, references = 0;
+        foreach (var group in uses.Values)
+        {
+            foreach (var use in group) Require(use.Location);
+            references += group.Length;
+        }
+        foreach (var item in contexts)
+        {
+            if (remaining.Count == 0) break;
+            Visit(item.Visibility.Bindings);
+        }
+        foreach (var item in imports)
+        {
+            if (remaining.Count == 0) break;
+            Visit(item.Bindings);
+        }
+        trace?.Metric("declarations.required", required.Count);
+        trace?.Metric("references.visited", references);
+        trace?.Metric("scopes.visited", scopes);
+        trace?.Metric("bindings.visited", bindings);
+        return required;
+
+        void Visit(ImmutableDictionary<string, HirLocationId> names)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            scopes++;
+            foreach (var entry in names)
+            {
+                bindings++;
+                Require(entry.Value);
+                if (remaining.Count == 0) break;
+            }
+        }
+
+        void Require(HirLocationId location)
+        {
+            if (remaining.Remove(location)) required.Add(location);
+        }
     }
 
     private void Observe(HirSourceRange range, SemanticValue value, SemanticContext context,

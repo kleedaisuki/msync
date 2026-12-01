@@ -31,6 +31,8 @@ public static partial class LlvmInstCombine
         private bool computedBackEdges;
         internal bool MadeIRChange;
         private LlvmInstruction? AnnotationMetadataSource;
+        private List<LlvmValue>? erasedOperands;
+        private VisitMetrics? visitMetrics;
 
         internal Work(LlvmInstructionWorklist worklist, LlvmFunction function, LlvmAAResults alias,
             LlvmAssumptionCache assumptions, LlvmTargetLibraryInfo libraryInfo, LlvmTargetTransformInfo targetInfo,
@@ -67,6 +69,53 @@ public static partial class LlvmInstCombine
             }
             return difference;
         }
+        private sealed class VisitMetrics
+        {
+            private static readonly IReadOnlyDictionary<string, ulong> Empty =
+                System.Collections.Immutable.ImmutableDictionary<string, ulong>.Empty;
+            private KeyValuePair<string, ulong>[] entries = [];
+            private int count;
+
+            internal void Capture(Dictionary<string, ulong> metrics)
+            {
+                count = metrics.Count;
+                if (entries.Length < count) entries = new KeyValuePair<string, ulong>[Math.Max(count, entries.Length * 2)];
+                ((ICollection<KeyValuePair<string, ulong>>)metrics).CopyTo(entries, 0);
+            }
+
+            internal IReadOnlyDictionary<string, ulong> Difference(Dictionary<string, ulong> metrics)
+            {
+                var current = metrics.GetEnumerator();
+                Dictionary<string, ulong>? difference = null;
+                for (int i = 0; i < count; ++i)
+                {
+                    if (!current.MoveNext() || !ReferenceEquals(current.Current.Key, entries[i].Key))
+                        return UnorderedDifference(metrics);
+                    var (key, value) = current.Current;
+                    if (value != entries[i].Value) (difference ??= [])[key] = value - entries[i].Value;
+                }
+                while (current.MoveNext())
+                {
+                    var (key, value) = current.Current;
+                    if (value != 0) (difference ??= [])[key] = value;
+                }
+                return difference ?? Empty;
+            }
+
+            private IReadOnlyDictionary<string, ulong> UnorderedDifference(Dictionary<string, ulong> metrics)
+            {
+                // Dictionary contract does not promise stable enumeration order.
+                var before = new Dictionary<string, ulong>(count, metrics.Comparer);
+                for (int i = 0; i < count; ++i) before.Add(entries[i].Key, entries[i].Value);
+                Dictionary<string, ulong>? difference = null;
+                foreach (var (key, value) in metrics)
+                {
+                    ulong prior = before.GetValueOrDefault(key);
+                    if (value != prior) (difference ??= [])[key] = value - prior;
+                }
+                return difference ?? Empty;
+            }
+        }
         private LlvmInstructionSimplify.BinaryQuery GetSimplifyQuery() => SQ;
         private LlvmInstructionSimplify.BinaryQuery Query(LlvmInstruction? context) => SQ with { Context = context };
         private LlvmInstruction? ReplaceInstUsesWith(LlvmInstruction instruction, LlvmValue replacement)
@@ -101,14 +150,31 @@ public static partial class LlvmInstCombine
         private LlvmInstruction? EraseInstFromFunction(LlvmInstruction instruction)
         {
             Debug.Assert(instruction.UseEmpty);
-            LlvmValue[] operands = instruction.Operands.Select(value => value!).ToArray();
+            // Erasure unlinks operands before decrement notifications; retain their original order.
+            int operandCount = instruction.OperandCount;
+            if (operandCount != 0) SnapshotErasedOperands(instruction, operandCount);
+            Count("rewrites.erased-operands.snapshotted", (ulong)operandCount);
             Worklist.Remove(instruction);
             DC.RemoveValue(instruction);
             instruction.EraseFromParent();
-            foreach (LlvmValue operand in operands) Worklist.HandleUseCountDecrement(operand);
+            if (operandCount != 0)
+            {
+                foreach (LlvmValue operand in erasedOperands!) Worklist.HandleUseCountDecrement(operand);
+                erasedOperands!.Clear();
+            }
             MadeIRChange = true;
             Count("rewrites.instructions-erased");
             return null;
+        }
+        private void SnapshotErasedOperands(LlvmInstruction instruction, int count)
+        {
+            erasedOperands ??= [];
+            if (erasedOperands.Capacity < count)
+            {
+                erasedOperands.EnsureCapacity(count);
+                Count("rewrites.erased-operands.buffer-grown");
+            }
+            for (int index = 0; index < count; ++index) erasedOperands.Add(instruction.GetOperand(index)!);
         }
         private T InsertNewInstBefore<T>(T instruction, LlvmInstruction before) where T : LlvmInstruction
         {

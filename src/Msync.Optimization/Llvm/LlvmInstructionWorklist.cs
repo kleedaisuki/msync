@@ -59,7 +59,14 @@ public sealed class LlvmInstructionWorklist(Dictionary<string, ulong>? metrics =
     }
     public void PushUsersToWorkList(LlvmInstruction instruction)
     {
-        foreach (LlvmUser user in instruction.Users) Push((LlvmInstruction)user);
+        ulong visited = 0;
+        for (LlvmUse? use = instruction.FirstUse; use is not null; use = use.Next)
+        {
+            Push((LlvmInstruction)use.User);
+            ++visited;
+        }
+        if (metrics is not null) metrics["worklist.users.use-chain.visited"] =
+            metrics.GetValueOrDefault("worklist.users.use-chain.visited") + visited;
     }
     public void HandleUseCountDecrement(LlvmValue value)
     {

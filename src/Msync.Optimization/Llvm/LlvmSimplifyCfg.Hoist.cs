@@ -2,6 +2,8 @@
 // LLVM a55e64432a516fd6507d3ecfba7407cfe425f940:
 // Utils/SimplifyCFG.cpp hoistCommonCodeFromSuccessors and reordering helpers.
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Msync.Core.Llvm;
 
 namespace Msync.Optimization.Llvm;
@@ -13,47 +15,93 @@ public static partial class LlvmSimplifyCfg
         [Flags]
         private enum HoistSkipFlags : byte { None = 0, ReadMemory = 1, SideEffect = 2, ImplicitControlFlow = 4 }
 
-        private sealed class HoistSuccessorCursor(LlvmInstruction instruction)
+        private struct HoistSuccessorCursor(LlvmInstruction instruction)
         {
             internal LlvmInstruction Instruction = instruction;
             internal HoistSkipFlags Skipped;
         }
 
-        internal bool HoistCommonCodeFromSuccessors(LlvmInstruction terminator, bool allInstructionsEqualOnly = false)
+        [InlineArray(2)]
+        private struct HoistPair<T>
         {
-            if (Trace is null) return HoistCommonCode(terminator, allInstructionsEqualOnly);
+            private T first;
+        }
+
+        private bool HoistCommonCodeFromSuccessors(LlvmInstruction terminator, bool allInstructionsEqualOnly,
+            bool provedSinglePredecessors = false)
+        {
+            if (Trace is null) return HoistCommonCode(terminator, allInstructionsEqualOnly, provedSinglePredecessors);
             return Trace.MeasureDetailed("optimizer.llvm-simplifycfg.hoist-common",
-                (Self: this, Terminator: terminator, AllEqual: allInstructionsEqualOnly),
-                static state => state.Self.HoistCommonCode(state.Terminator, state.AllEqual),
+                (Self: this, Terminator: terminator, AllEqual: allInstructionsEqualOnly, Proved: provedSinglePredecessors),
+                static state => state.Self.HoistCommonCode(state.Terminator, state.AllEqual, state.Proved),
                 attributes: Attributes(terminator));
         }
 
-        private bool HoistCommonCode(LlvmInstruction terminator, bool allInstructionsEqualOnly)
+        private bool HoistCommonCode(LlvmInstruction terminator, bool allInstructionsEqualOnly,
+            bool provedSinglePredecessors)
         {
             Count("hoist.queries");
-            if (terminator.SuccessorCount < 2) return HoistRetained("less-than-two-successors");
+            int edgeCount = terminator.SuccessorCount;
+            if (edgeCount < 2) return HoistRetained("less-than-two-successors");
+            Count("hoist.successor-edges", (ulong)edgeCount);
+            HoistPair<LlvmBasicBlock> pair = default;
+            scoped ReadOnlySpan<LlvmBasicBlock> successors;
+            if (edgeCount == 2)
+            {
+                pair[0] = terminator.GetSuccessor(0);
+                pair[1] = terminator.GetSuccessor(1);
+                successors = ((ReadOnlySpan<LlvmBasicBlock>)pair)[..(pair[0] == pair[1] ? 1 : 2)];
+                Count("hoist.successors.inline");
+            }
+            else
+            {
+                successors = CollectionsMarshal.AsSpan(UniqueHoistSuccessors(terminator));
+                Count("hoist.successors.general");
+            }
+            Count("hoist.successors.unique", (ulong)successors.Length);
+            HoistPair<HoistSuccessorCursor> inline = default;
+            Span<HoistSuccessorCursor> cursors = successors.Length <= 2
+                ? ((Span<HoistSuccessorCursor>)inline)[..successors.Length] : new HoistSuccessorCursor[successors.Length];
+            int index = 0;
+            foreach (LlvmBasicBlock successor in successors)
+            {
+                Count("hoist.successors.visited");
+                // A conditional owner has just checked the strictly stronger
+                // single-edge predicate. No CFG mutation intervenes.
+                if (provedSinglePredecessors)
+                    Count("hoist.predecessors.reused");
+                else if (LlvmBasicBlockUtils.GetUniquePredecessor(successor, Metrics) is null &&
+                    successor.FirstInstruction is not LlvmUnreachableInstruction)
+                    return HoistRetained("multiple-predecessors");
+                if (successor.FirstInstruction is LlvmPhiInstruction) return HoistRetained("successor-phi");
+                cursors[index++] = new(successor.FirstInstruction!);
+            }
+            if (allInstructionsEqualOnly && !AllSuccessorInstructionsEqual(successors))
+                return HoistRetained("not-all-instructions-equal");
+            if (cursors.Length > 2)
+            {
+                int reachable = 0;
+                foreach (HoistSuccessorCursor cursor in cursors)
+                    if (cursor.Instruction is not LlvmUnreachableInstruction) cursors[reachable++] = cursor;
+                if (reachable != cursors.Length) Count("hoist.unreachable-cursors.filtered", (ulong)(cursors.Length - reachable));
+                if (reachable < 2) return HoistRetained("less-than-two-reachable-successors");
+                cursors = cursors[..reachable];
+            }
+            return HoistCommonLockstep(terminator, successors, cursors);
+        }
+
+        private static List<LlvmBasicBlock> UniqueHoistSuccessors(LlvmInstruction terminator)
+        {
             List<LlvmBasicBlock> successors = [];
             HashSet<LlvmBasicBlock> seen = [];
             foreach (LlvmBasicBlock successor in terminator.Successors)
                 if (seen.Add(successor)) successors.Add(successor);
-            List<HoistSuccessorCursor> cursors = [];
-            foreach (LlvmBasicBlock successor in successors)
-            {
-                Count("hoist.successors.visited");
-                // BlockAddress is not represented; every successor has the
-                // ordinary no-address-taken source property.
-                if (!HasUniqueHoistPredecessor(successor) && successor.FirstInstruction is not LlvmUnreachableInstruction)
-                    return HoistRetained("multiple-predecessors");
-                if (successor.FirstInstruction is LlvmPhiInstruction) return HoistRetained("successor-phi");
-                cursors.Add(new(successor.FirstInstruction!));
-            }
-            if (allInstructionsEqualOnly && !AllSuccessorInstructionsEqual(successors))
-                return HoistRetained("not-all-instructions-equal");
-            if (cursors.Count > 2)
-            {
-                cursors.RemoveAll(static cursor => cursor.Instruction is LlvmUnreachableInstruction);
-                if (cursors.Count < 2) return HoistRetained("less-than-two-reachable-successors");
-            }
+            return successors;
+        }
+
+        private bool HoistCommonLockstep(LlvmInstruction terminator, ReadOnlySpan<LlvmBasicBlock> successors,
+            Span<HoistSuccessorCursor> cursors)
+        {
             bool changed = false;
             uint skipped = 0;
             for (;;)
@@ -61,7 +109,7 @@ public static partial class LlvmSimplifyCfg
                 LlvmInstruction first = cursors[0].Instruction;
                 bool identical = true;
                 bool hasTerminator = first.IsTerminator;
-                for (int index = 1; index < cursors.Count; ++index)
+                for (int index = 1; index < cursors.Length; ++index)
                 {
                     LlvmInstruction other = cursors[index].Instruction;
                     Count("hoist.lockstep.comparisons");
@@ -75,26 +123,25 @@ public static partial class LlvmSimplifyCfg
                         Count("hoist.terminator.retained");
                         return changed;
                     }
-                    return HoistSuccessorIdenticalTerminator(terminator, first,
-                        cursors.Skip(1).Select(static cursor => cursor.Instruction).ToArray(), successors) || changed;
+                    return HoistSuccessorIdenticalTerminator(terminator, first, cursors[1..], successors) || changed;
                 }
                 if (identical) identical = CanHoistLockstep(cursors);
                 if (identical && first is LlvmCallInstruction { TailCallKind: LlvmTailCallKind.MustTail })
                 {
-                    identical = skipped == 0 && cursors.All(static cursor => cursor.Instruction.Next is LlvmReturnInstruction);
+                    identical = skipped == 0 && AllHoistCursorsReturn(cursors);
                     if (!identical) Count("hoist.musttail.retained");
                 }
                 if (identical)
                 {
                     HoistLockstep(terminator, cursors);
-                    if (!changed) Count("hoist.common-code", (ulong)cursors.Count);
+                    if (!changed) Count("hoist.common-code", (ulong)cursors.Length);
                     changed = true;
-                    Count("hoist.instructions", (ulong)cursors.Count);
+                    Count("hoist.instructions", (ulong)cursors.Length);
                     continue;
                 }
                 if (skipped >= Tuning.HoistCommonSkipLimit)
                 { Count("hoist.skip-limit"); return changed; }
-                foreach (HoistSuccessorCursor cursor in cursors)
+                foreach (ref HoistSuccessorCursor cursor in cursors)
                 {
                     LlvmInstruction current = cursor.Instruction;
                     cursor.Instruction = current.Next!;
@@ -105,23 +152,30 @@ public static partial class LlvmSimplifyCfg
             }
         }
 
-        private bool CanHoistLockstep(IReadOnlyList<HoistSuccessorCursor> cursors)
+        private static bool AllHoistCursorsReturn(ReadOnlySpan<HoistSuccessorCursor> cursors)
+        {
+            foreach (HoistSuccessorCursor cursor in cursors)
+                if (cursor.Instruction.Next is not LlvmReturnInstruction) return false;
+            return true;
+        }
+
+        private bool CanHoistLockstep(ReadOnlySpan<HoistSuccessorCursor> cursors)
         {
             LlvmInstruction first = cursors[0].Instruction;
             if (!IsSafeToHoistInstruction(first, cursors[0].Skipped)) return false;
-            for (int index = 1; index < cursors.Count; ++index)
+            for (int index = 1; index < cursors.Length; ++index)
                 if (!IsSafeToHoistInstruction(cursors[index].Instruction, cursors[index].Skipped) ||
                     !ShouldHoistCommonInstructions(first, cursors[index].Instruction)) return false;
             return true;
         }
 
-        private void HoistLockstep(LlvmInstruction terminator, IReadOnlyList<HoistSuccessorCursor> cursors)
+        private void HoistLockstep(LlvmInstruction terminator, Span<HoistSuccessorCursor> cursors)
         {
             LlvmInstruction first = cursors[0].Instruction;
             cursors[0].Instruction = first.Next!;
             first.RemoveFromParent();
             terminator.Parent!.InsertBefore(first, terminator);
-            for (int index = 1; index < cursors.Count; ++index)
+            for (int index = 1; index < cursors.Length; ++index)
             {
                 LlvmInstruction other = cursors[index].Instruction;
                 cursors[index].Instruction = other.Next!;
@@ -146,26 +200,20 @@ public static partial class LlvmSimplifyCfg
             }
         }
 
-        private static bool HasUniqueHoistPredecessor(LlvmBasicBlock block)
-        {
-            using IEnumerator<LlvmBasicBlock> predecessors = LlvmDominatorTree.Predecessors(block).GetEnumerator();
-            if (!predecessors.MoveNext()) return false;
-            LlvmBasicBlock first = predecessors.Current;
-            while (predecessors.MoveNext()) if (predecessors.Current != first) return false;
-            return true;
-        }
-
-        private bool AllSuccessorInstructionsEqual(IReadOnlyList<LlvmBasicBlock> successors)
+        private bool AllSuccessorInstructionsEqual(ReadOnlySpan<LlvmBasicBlock> successors)
         {
             LlvmInstruction terminator = successors[0].GetTerminator();
             int size = successors[0].Instructions.Count;
-            for (int index = 1; index < successors.Count; ++index)
+            for (int index = 1; index < successors.Length; ++index)
                 if (!successors[index].GetTerminator().IsIdenticalTo(terminator) || successors[index].Instructions.Count != size)
                     return false;
-            LlvmInstruction?[] reverse = successors.Select(static successor => successor.GetTerminator().Previous).ToArray();
-            while (reverse.All(static instruction => instruction is not null))
+            HoistPair<LlvmInstruction?> inline = default;
+            Span<LlvmInstruction?> reverse = successors.Length <= 2
+                ? ((Span<LlvmInstruction?>)inline)[..successors.Length] : new LlvmInstruction?[successors.Length];
+            for (int index = 0; index < reverse.Length; ++index)
+                reverse[index] = successors[index].GetTerminator().Previous;
+            while (reverse[0] is { } first)
             {
-                LlvmInstruction first = reverse[0]!;
                 for (int index = 1; index < reverse.Length; ++index)
                 {
                     Count("hoist.all-equal.comparisons");

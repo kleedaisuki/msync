@@ -40,6 +40,8 @@ public sealed record LlvmHirLoweringResult(LlvmModule Module,
     internal IReadOnlyDictionary<int, LlvmStructType> PhysicalStructs { get; init; } =
         new Dictionary<int, LlvmStructType>();
     internal IReadOnlyDictionary<int, LlvmStructType>? SessionScopeLayouts { get; init; }
+    internal IReadOnlySet<int> BuiltinRecordLayouts { get; init; } = new HashSet<int>();
+    internal IReadOnlySet<int> MutableCellLayouts { get; init; } = new HashSet<int>();
     internal bool SessionStreamsRange { get; init; }
     internal IReadOnlyDictionary<LlvmFunction, LlvmSessionRangeRead>? SessionSnapshotReads { get; init; }
     public IReadOnlyList<LlvmSessionCellInfo> SessionCells { get; init; } = [];
@@ -54,6 +56,8 @@ public sealed record LlvmHirLoweringResult(LlvmModule Module,
     public IReadOnlySet<LlvmArgument> FutureParameters { get; init; } = new HashSet<LlvmArgument>();
     public IReadOnlySet<LlvmFunction> FutureResults { get; init; } = new HashSet<LlvmFunction>();
     public IReadOnlySet<LlvmFieldCarrier> FutureFields { get; init; } = new HashSet<LlvmFieldCarrier>();
+    public IReadOnlyDictionary<LlvmArgument, LlvmFieldCarrier[]> TextCaptureFields { get; init; } =
+        new Dictionary<LlvmArgument, LlvmFieldCarrier[]>();
     public IReadOnlyDictionary<LlvmArgument, LlvmFieldCarrier[]> FutureCaptures { get; init; } =
         new Dictionary<LlvmArgument, LlvmFieldCarrier[]>();
 }
@@ -126,6 +130,7 @@ public static partial class LlvmHirLowerer
 
         internal LlvmHirLoweringResult Run()
         {
+            using var names = context.ObserveNames(trace);
             module = new("msync.hir", context)
             {
                 DataLayout = new("e-p:64:64:64:64-peu1:64:64:64:64-A1-G1")
@@ -163,7 +168,7 @@ public static partial class LlvmHirLowerer
             return new(module, constants, runtimeCalls, entry, metadata.Types, metadata.Layouts, structLayouts, iteratorCalls, sourceFunctions, templateFunctions, nativeCalls, constructors, callableCalls) { RuntimeConversions = runtimeConversions, ValueOperations = valueOperations, StaticScopes = staticScopes.Values.ToArray(), SessionGeneration = session,
                 SessionCells = sessionCells.Values.Select(cell => cell.Binding).ToArray(), SessionDispatches = sessionDispatches,
                 LiftedUnaryCalls = liftedUnaryCalls, FutureParameters = futureParameters, FutureResults = futureResults,
-                FutureFields = futureFields, FutureCaptures = futureCaptures, FileLineSources = fileLineSources,
+                FutureFields = futureFields, FutureCaptures = futureCaptures, TextCaptureFields = textCaptureFields, FileLineSources = fileLineSources,
                 FileTextSources = fileTextSources, FileTransferSources = fileTransferSources, UnionTypes = unionTypes,
                 RegexFindLayouts = RegexFindLayouts, PhysicalStructs = physicalStructs,
                 EnumeratedLayouts = enumeratedLayouts, ZippedLayouts = zippedLayouts, EmptyRangeConsumers = emptyRangeConsumers,
@@ -173,6 +178,8 @@ public static partial class LlvmHirLowerer
                 CompletedProcessText = completedProcessText,
                 TextCompletionFields = textCompletionFields,
                 SessionScopeLayouts = session is { } ? scopeLayoutsByPhysicalId : null,
+                BuiltinRecordLayouts = builtinRecords.Keys.ToHashSet(),
+                MutableCellLayouts = cells.Values.Select(storage => storage.Layout).ToHashSet(),
                 SessionStreamsRange = StreamsRange(hir.Entry), SessionSnapshotReads = sessionSnapshotReads };
         }
 

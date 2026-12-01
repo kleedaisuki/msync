@@ -4,6 +4,10 @@
 *.msync text eol=lf
 src/Msync.Cli/Skills/*.md text eol=lf
 packaging/licenses/** -text
+packaging/licenses/native/llvm-22.1.8/*.txt whitespace=-blank-at-eof
+# Native bridge provenance hashes must match across release-host checkouts.
+packaging/native/*.cpp text eol=lf
+packaging/native/*.cmake text eol=lf
 vendor/unicode/** -text whitespace=-blank-at-eof
 
 # Keep upstream formatting; lint only the msync-owned integration and patches.

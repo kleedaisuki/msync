@@ -25,10 +25,11 @@ public static partial class LlvmSimplifyCfg
 
         private static bool CanMergeEqualSwitchBlock(LlvmBasicBlock block)
         {
-            if (block == block.Parent!.BasicBlocks[0] || block.GetTerminator() is not LlvmUncondBrInstruction) return false;
-            if (block.Users.Any(user => user.SubclassId == (byte)LlvmValueKind.BlockAddressVal) || FirstNonPhi(block).IsEHPad) return false;
-            if (block.FirstInstruction != block.LastInstruction) return false;
-            return LlvmDominatorTree.Predecessors(block).Any();
+            if (block.FirstInstruction != block.LastInstruction ||
+                block.LastInstruction is not LlvmUncondBrInstruction || block == block.Parent!.BasicBlocks[0]) return false;
+            foreach (LlvmUse use in block.UseEdges)
+                if (use.User.SubclassId == (byte)LlvmValueKind.BlockAddressVal) return false;
+            return LlvmDominatorTree.PredecessorEdges(block).Any();
         }
 
         private bool MergeIdenticalBBs(IReadOnlyList<LlvmBasicBlock> candidates)
@@ -82,9 +83,29 @@ public static partial class LlvmSimplifyCfg
 
         private bool SimplifyDuplicatePredecessors(LlvmBasicBlock block)
         {
-            if (LlvmDominatorTree.Predecessors(block).Take(2).Count() < 2) return false;
+            using var edges = LlvmDominatorTree.PredecessorEdges(block, Metrics).GetEnumerator();
+            if (!edges.MoveNext()) return false;
+            LlvmBasicBlock first = edges.Current;
+            if (!edges.MoveNext()) return false;
             if (Options.NeedCanonicalLoop && IsLoopHeader(block)) return false;
-            return MergeIdenticalBBs(LlvmDominatorTree.Predecessors(block).Where(CanMergeEqualSwitchBlock).Distinct().ToArray());
+            LlvmBasicBlock? single = CanMergeEqualSwitchBlock(first) ? first : null;
+            List<LlvmBasicBlock>? candidates = null;
+            do
+            {
+                LlvmBasicBlock predecessor = edges.Current;
+                // Only unconditional branches are eligible: each contributes one edge.
+                if (!CanMergeEqualSwitchBlock(predecessor)) continue;
+                if (single is null) { single = predecessor; continue; }
+                (candidates ??= [single]).Add(predecessor);
+            } while (edges.MoveNext());
+            if (candidates is not null)
+            {
+                Count("switch.predecessor-merge.scratch_created");
+                return MergeIdenticalBBs(candidates);
+            }
+            Count("switch.duplicates.queries");
+            Count("switch.predecessor-merge.scratch_deferred");
+            return false;
         }
     }
 }

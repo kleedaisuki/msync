@@ -11,15 +11,15 @@ public static partial class LlvmSimplifyCfg
     internal sealed partial class Work
     {
         private bool HoistSuccessorIdenticalTerminator(LlvmInstruction terminator, LlvmInstruction first,
-            IReadOnlyList<LlvmInstruction> others, IReadOnlyList<LlvmBasicBlock> uniqueSuccessors)
+            ReadOnlySpan<HoistSuccessorCursor> others, ReadOnlySpan<LlvmBasicBlock> uniqueSuccessors)
         {
             var branch = terminator as LlvmCondBrInstruction;
             LlvmBasicBlock parent = terminator.Parent!;
             LlvmBasicBlock firstBlock = first.Parent!;
-            LlvmBasicBlock secondBlock = others[0].Parent!;
+            LlvmBasicBlock secondBlock = others[0].Instruction.Parent!;
             if (branch is not null)
             {
-                Debug.Assert(others.Count == 1);
+                Debug.Assert(others.Length == 1);
                 Debug.Assert(branch.GetSuccessor(0) == firstBlock && branch.GetSuccessor(1) == secondBlock);
             }
             // Invoke/CallBr instructions have no represented classes. Their
@@ -28,9 +28,9 @@ public static partial class LlvmSimplifyCfg
                 for (LlvmInstruction? current = successor.FirstInstruction; current is LlvmPhiInstruction phi; current = current.Next)
                 {
                     LlvmValue incoming = phi.GetIncomingValue(phi.GetBasicBlockIndex(firstBlock));
-                    foreach (LlvmInstruction other in others)
+                    foreach (HoistSuccessorCursor other in others)
                     {
-                        LlvmValue otherIncoming = phi.GetIncomingValue(phi.GetBasicBlockIndex(other.Parent!));
+                        LlvmValue otherIncoming = phi.GetIncomingValue(phi.GetBasicBlockIndex(other.Instruction.Parent!));
                         if (incoming == otherIncoming) continue;
                         if (branch is null || PassingValueIsAlwaysUndefined(incoming, phi) ||
                             PassingValueIsAlwaysUndefined(otherIncoming, phi)) return HoistRetained("terminator-phi-values");
@@ -41,10 +41,10 @@ public static partial class LlvmSimplifyCfg
             if (!replacement.Type.IsVoidTy())
             {
                 first.ReplaceAllUsesWith(replacement);
-                foreach (LlvmInstruction other in others) other.ReplaceAllUsesWith(replacement);
+                foreach (HoistSuccessorCursor other in others) other.Instruction.ReplaceAllUsesWith(replacement);
                 replacement.TakeName(first);
             }
-            Count("hoist.instructions", (ulong)others.Count + 1);
+            Count("hoist.instructions", (ulong)others.Length + 1);
             Count("hoist.terminators");
             if (branch is not null) HoistTerminatorPhiSelects(branch, replacement, firstBlock, secondBlock);
             List<LlvmCfgUpdate> updates = [];

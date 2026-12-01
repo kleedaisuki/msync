@@ -26,8 +26,25 @@ internal sealed class EditorOccurrences : IReadOnlyList<SemanticOccurrence>
     public IEnumerator<SemanticOccurrence> GetEnumerator() => all.Value.GetEnumerator();
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    internal SemanticOccurrence? At(int offset) => Project(span => span.Start <= offset && offset < span.End)
-        .MinBy(item => item.Span.Length);
+    internal SemanticOccurrence? At(int offset)
+    {
+        SemanticOccurrence? selected = null;
+        foreach (var occurrence in syntax.Occurrences)
+            if (Contains(occurrence.Span)) Select(occurrence);
+        foreach (var occurrence in contexts.Occurrences(Contains)) Select(occurrence);
+        return selected is null ? null : Present(selected);
+
+        bool Contains(SourceSpan span) => span.Start <= offset && offset < span.End;
+
+        void Select(SemanticOccurrence candidate)
+        {
+            // Semantic entries replace the lexical entry at the same span.
+            // Equal-length overlapping spans retain the full projection's start ordering.
+            if (selected is null || candidate.Span.Length < selected.Span.Length
+                || candidate.Span.Length == selected.Span.Length && candidate.Span.Start <= selected.Span.Start)
+                selected = candidate;
+        }
+    }
 
     internal IReadOnlyList<EditorTokenRole> TokenRoles()
     {
@@ -41,19 +58,24 @@ internal sealed class EditorOccurrences : IReadOnlyList<SemanticOccurrence>
         return roles.Select(pair => new EditorTokenRole(pair.Key, pair.Value)).ToArray();
     }
 
-    private IReadOnlyList<SemanticOccurrence> Project(Func<SourceSpan, bool>? select = null)
+    private SemanticOccurrence Present(SemanticOccurrence occurrence)
     {
-        var occurrences = syntax.Occurrences.Where(item => select is null || select(item.Span))
-            .ToDictionary(item => item.Span);
-        foreach (var occurrence in contexts.Occurrences(select)) occurrences[occurrence.Span] = occurrence;
+        if (occurrence.Type != "Type" || occurrence.SemanticRole != "type"
+            || LanguageTypes.TryResolve(occurrence.Signature, out _)) return occurrence;
+        var concept = contexts.ConceptsAt(occurrence.Span.Start).Concat(EditorCompiler.StandardConceptBindings)
+            .FirstOrDefault(item => item.Name == occurrence.Signature || item.Signature == occurrence.Signature);
+        return concept is null ? occurrence : occurrence with
+        { Signature = concept.Signature, Description = concept.Description, Members = concept.Members };
+    }
+
+    private IReadOnlyList<SemanticOccurrence> Project()
+    {
+        var occurrences = syntax.Occurrences.ToDictionary(item => item.Span);
+        foreach (var occurrence in contexts.Occurrences()) occurrences[occurrence.Span] = occurrence;
         foreach (var (span, occurrence) in occurrences.ToArray())
         {
-            if (occurrence.Type != "Type" || occurrence.SemanticRole != "type"
-                || LanguageTypes.TryResolve(occurrence.Signature, out _)) continue;
-            var concept = contexts.ConceptsAt(span.Start).Concat(EditorCompiler.StandardConceptBindings)
-                .FirstOrDefault(item => item.Name == occurrence.Signature || item.Signature == occurrence.Signature);
-            if (concept is not null) occurrences[span] = occurrence with
-            { Signature = concept.Signature, Description = concept.Description, Members = concept.Members };
+            var presented = Present(occurrence);
+            if (!ReferenceEquals(presented, occurrence)) occurrences[span] = presented;
         }
         return occurrences.Values.OrderBy(item => item.Span.Start).ThenBy(item => item.Span.Length).ToArray();
     }

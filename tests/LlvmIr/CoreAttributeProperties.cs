@@ -92,6 +92,121 @@ internal static class CoreAttributeProperties
         Program.Require(assume.GetOperandBundleAt(0).Tag == "ignore" && assume.GetOperand(1) is LlvmPoisonValue,
             "Dropped bundle operand must become poison and retag the actual owning bundle.");
         condition.DeleteValue();
-        return 23;
+        return 23 + LookupProperties(context);
+    }
+
+    private static int LookupProperties(LlvmContext context)
+    {
+        int checks = 0;
+        var pointer = LlvmPointerType.Get(context);
+        var i32 = LlvmType.GetInt32Ty(context);
+        var type = LlvmFunctionType.Get(pointer, [pointer, pointer, pointer]);
+        var function = LlvmFunction.Create(type, LlvmLinkage.ExternalLinkage);
+        var other = LlvmFunction.Create(type, LlvmLinkage.ExternalLinkage);
+        var caller = LlvmFunction.Create(type, LlvmLinkage.InternalLinkage);
+        var call = new LlvmCallInstruction(type, function, caller.Arguments);
+        Check(call.GetReturnedArgOperand() is null && !call.ParamHasAttr(1, LlvmAttributeKind.NonNull),
+            "Absent maps have neither returned nor ordinary parameter attributes.");
+        function.AddParamAttr(0, LlvmAttributeKind.Returned);
+        call.AddParamAttr(2, LlvmAttributeKind.Returned);
+        call.AddParamAttr(1, LlvmAttributeKind.Returned);
+        Check(ReferenceEquals(call.GetReturnedArgOperand(), caller.Arguments[1]),
+            "The lowest own returned index takes precedence over a lower callee index.");
+        call.RemoveParamAttr(1, LlvmAttributeKind.Returned);
+        Check(ReferenceEquals(call.GetReturnedArgOperand(), caller.Arguments[2]),
+            "Removing an own returned attribute immediately exposes the next own index.");
+        call.SetParamAttributes(2, default);
+        Check(ReferenceEquals(call.GetReturnedArgOperand(), caller.Arguments[0]),
+            "Removing the last own returned attribute exposes callee attributes.");
+        function.RemoveParamAttr(0, LlvmAttributeKind.Returned);
+        Check(call.GetReturnedArgOperand() is null,
+            "An allocated but emptied attribute map cannot retain a returned result.");
+        function.AddParamAttr(2, LlvmAttributeKind.Returned);
+        function.AddParamAttr(1, LlvmAttributeKind.Returned);
+        Check(ReferenceEquals(call.GetReturnedArgOperand(), caller.Arguments[1]),
+            "Declared returned attributes retain ascending index order, not insertion order.");
+        other.AddParamAttr(0, LlvmAttributeKind.Returned);
+        call.CalledOperand = other;
+        Check(ReferenceEquals(call.GetReturnedArgOperand(), caller.Arguments[0]),
+            "Changing the callee immediately changes the effective returned argument.");
+        call.CalledOperand = function;
+        function.SetParamAttributes(1, default);
+        function.SetParamAttributes(2, default);
+        function.AddParamAttr(7, LlvmAttributeKind.Returned);
+        Check(call.GetReturnedArgOperand() is null,
+            "Declared returned attributes beyond the call argument count remain invisible.");
+        function.SetParamAttributes(7, default);
+        call.SetParamAttributes(1, new() { Alignment = new(16), Flags = LlvmAttributeKind.NonNull });
+        var valueSnapshot = call.GetParamAttributes(1);
+        var cloned = (LlvmCallInstruction)call.Clone();
+        cloned.AddParamAttr(0, LlvmAttributeKind.Returned);
+        cloned.SetParamAttributes(1, new() { Alignment = new(4) });
+        Check(call.GetReturnedArgOperand() is null && call.ParamHasAttr(1, LlvmAttributeKind.NonNull) &&
+            !cloned.ParamHasAttr(1, LlvmAttributeKind.NonNull),
+            "Ref-based lookups preserve clone dictionary ownership.");
+        call.SetParamAttributes(1, default);
+        Check(valueSnapshot.Alignment == new LlvmAlign(16) && valueSnapshot.NonNull &&
+            call.GetParamAttributes(1).IsEmpty,
+            "The public attribute getter returns a value snapshot, not an alias into the table.");
+        call.CopyAttributesFrom(cloned);
+        cloned.RemoveParamAttr(0, LlvmAttributeKind.Returned);
+        Check(ReferenceEquals(call.GetReturnedArgOperand(), caller.Arguments[0]) && cloned.GetReturnedArgOperand() is null,
+            "Attribute replacement and later clone edits do not invalidate copied ownership.");
+
+        LlvmParameterAttributes[] payloads = [
+            new() { Alignment = new(8) }, new() { DereferenceableBytes = 0 },
+            new() { DereferenceableOrNullBytes = 0 }, new() { CaptureInfo = LlvmCaptureInfo.None() },
+            new() { Range = new(new(32, 1), new(32, 4)) }, new() { NoFPClass = LlvmFPClassTest.NaN },
+            new() { ByValType = i32 }, new() { ByRefType = i32 }, new() { StructRetType = i32 },
+            new() { PreallocatedType = i32 }, new() { InAllocaType = i32 }, new() { ElementType = i32 },
+            new() { DeadOnReturnBytes = 0 }, new() { Initializes = [] },
+            new() { Flags = LlvmAttributeKind.NonNull | LlvmAttributeKind.Returned }
+        ];
+        foreach (var payload in payloads)
+        {
+            call.SetParamAttributes(0, default);
+            function.SetParamAttributes(0, payload);
+            foreach (var attribute in Enum.GetValues<LlvmAttributeKind>())
+                Check(call.ParamHasAttr(0, attribute) == payload.Has(attribute) &&
+                    function.ParamHasAttr(0, attribute) == payload.Has(attribute),
+                    "Readonly reference lookup retains every payload-based presence rule.");
+            function.SetParamAttributes(0, default);
+            call.SetParamAttributes(0, payload);
+            foreach (var attribute in Enum.GetValues<LlvmAttributeKind>())
+                Check(call.ParamHasAttr(0, attribute) == payload.Has(attribute),
+                    "Own payload lookup retains the complete public Has semantics.");
+        }
+
+        function.SetParamAttributes(0, new() { Flags = LlvmAttributeKind.ReadNone |
+            LlvmAttributeKind.ReadOnly | LlvmAttributeKind.WriteOnly });
+        var reading = new LlvmCallInstruction(type, function, caller.Arguments,
+            [new("deopt", [caller.Arguments[0]])]);
+        Check(reading.ParamHasAttr(0, LlvmAttributeKind.ReadOnly) &&
+            !reading.ParamHasAttr(0, LlvmAttributeKind.ReadNone) && !reading.ParamHasAttr(0, LlvmAttributeKind.WriteOnly),
+            "Reading bundles mask only the corresponding inherited memory attributes.");
+        var clobbering = new LlvmCallInstruction(type, function, caller.Arguments,
+            [new("unknown", [caller.Arguments[0]])]);
+        Check(!clobbering.ParamHasAttr(0, LlvmAttributeKind.ReadOnly) &&
+            !clobbering.ParamHasAttr(0, LlvmAttributeKind.ReadNone) &&
+            !clobbering.ParamHasAttr(0, LlvmAttributeKind.WriteOnly),
+            "Unknown bundles continue to mask inherited read and write restrictions.");
+        clobbering.AddParamAttr(0, LlvmAttributeKind.ReadOnly);
+        Check(clobbering.ParamHasAttr(0, LlvmAttributeKind.ReadOnly),
+            "Own attributes retain precedence over inherited bundle restrictions.");
+        var module = new LlvmModule("attribute-assume", context);
+        var assume = LlvmIntrinsic.CreateAssumption(LlvmConstantInt.GetTrue(context), module,
+            [new("unknown", [caller.Arguments[0]])]);
+        Check(assume.GetParamAttributes(0).IsEmpty && assume.CalledFunction!.GetParamAttributes(0).IsEmpty &&
+            assume.ParamHasAttr(0, LlvmAttributeKind.NoUndef) &&
+            assume.CalledFunction.ParamHasAttr(0, LlvmAttributeKind.NoUndef) &&
+            !assume.CalledFunction.ParamHasAttr(1, LlvmAttributeKind.NoUndef),
+            "Assume retains implicit noundef on exactly its condition without an explicit table entry.");
+        return checks;
+
+        void Check(bool condition, string message)
+        {
+            Program.Require(condition, message);
+            ++checks;
+        }
     }
 }

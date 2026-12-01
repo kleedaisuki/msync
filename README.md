@@ -27,11 +27,16 @@ python3 scripts/check_local.py --journey cli
 ```
 
 Source scripts can run directly without a separate compilation step. On
-Linux x86-64 and ARM64, and on Windows x86-64, eligible hot numeric regions
-can promote to the VM's embedded native backend; no compiler installation
-is required at runtime. Set `MSYNC_JIT=off` to use the interpreter tiers. See the
-[execution tiers](docs/design/tiered-execution-v086.md#embedded-native-numeric-backend)
-for the supported operations and profile modes.
+Linux x86-64/ARM64 and Windows x86-64, HPIR can execute as guest machine code
+without an installed compiler. x86-64 automatically promotes hot functions
+through its low-latency emitter. The packaged
+[LLVM ORC backend](docs/design/llvm-orc-runtime-packaging.md) can be selected
+explicitly with `MSYNC_JIT=llvm`; it also supplies native promotion on Linux
+ARM64. Set `MSYNC_JIT=off` to use the physical interpreter. The run switches
+do not change the portable or bound artifact format.
+LLVM reuses successfully generated native objects across local processes
+through a [per-user cache](docs/design/llvm-orc-object-cache.md); set
+`MSYNC_JIT_CACHE=off` to bypass it.
 
 The Python packaging command publishes the native executable, stages standard
 sources and license notices, checks version agreement, and produces a portable

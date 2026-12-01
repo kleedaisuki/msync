@@ -42,12 +42,19 @@ public static partial class LlvmHpirLowerer
             && conversion.Operation == LlvmRuntimeConversionOperation.Represent
             && ConversionResult(call, conversion) == TypeKind.String;
 
+        internal bool ForwardsText(LlvmCallInstruction call) =>
+            call.CalledFunction is { } target && graph.RuntimeConversions.TryGetValue(target, out var conversion)
+            && conversion.Operation == LlvmRuntimeConversionOperation.Represent
+            && ConversionResult(call, conversion) is TypeKind.String or (TypeKind.String | TypeKind.Null);
+
         internal HpirService? TextProjection(LlvmCallInstruction call)
         {
             if (call.CalledFunction is not { } target || !graph.RuntimeConversions.TryGetValue(target, out var conversion)) return null;
             if (conversion.Operation == LlvmRuntimeConversionOperation.IsNull) return HpirService.TextIsNull;
             if (conversion.Operation == LlvmRuntimeConversionOperation.Convert && ConversionResult(call, conversion) == TypeKind.Number)
                 return HpirService.TextParseNumber;
+            if (conversion.Operation == LlvmRuntimeConversionOperation.Convert && ConversionResult(call, conversion) == TypeKind.Bool)
+                return HpirService.TextParseBool;
             return null;
         }
 
@@ -71,6 +78,7 @@ public static partial class LlvmHpirLowerer
                 HpirService.DemandText => HpirTextInputImports.Demand(),
                 HpirService.TextIsNull => HpirTextInputImports.IsNull(FutureLayout(key, HpirTextInputImports.NullProjection())),
                 HpirService.TextParseNumber => HpirTextInputImports.ParseNumber(FutureLayout(key, HpirTextInputImports.NumberProjection())),
+                HpirService.TextParseBool => HpirTextInputImports.ParseBool(FutureLayout(key, HpirTextInputImports.BoolProjection())),
                 _ => throw new ArgumentOutOfRangeException(nameof(service))
             };
             return FutureImport(import);

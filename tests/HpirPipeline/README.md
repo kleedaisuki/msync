@@ -10,6 +10,10 @@ with the built CLI (or its DLL and `--dotnet PATH`) to exercise
 the product artifact entry points, editor navigation, dry run and detached
 execution without source.
 
+`dominating-nonzero-test` distinguishes address-zero loads, nonzero address
+spaces, dominating division, reversed comparisons, and truncation branches
+through the optimizer's actual nonzero query.
+
 `global-test` checks that a named declaration initialized in a repeatedly
 called guest function remains a singleton, that the image never shares the
 state across runs, and that a child object reachable only from a global

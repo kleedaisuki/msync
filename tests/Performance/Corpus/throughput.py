@@ -442,7 +442,7 @@ def main() -> int:
     parser.add_argument("--concurrency", action="append", type=positive)
     parser.add_argument("--requests", type=positive, default=48)
     parser.add_argument(
-        "--jit", choices=("auto", "off", "linked", "force"), default="auto"
+        "--jit", choices=("auto", "off", "linked", "force", "llvm"), default="auto"
     )
     parser.add_argument(
         "--profile", choices=("off", "profile", "instructions"), default="off"

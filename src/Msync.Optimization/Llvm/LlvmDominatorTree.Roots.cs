@@ -19,16 +19,15 @@ public sealed partial class LlvmDominatorTree
                 Count("roots.entry");
                 return;
             }
-            var finder = new Construction(Tree, trace, Metrics, batch);
             var roots = new List<LlvmBasicBlock>();
-            finder.AddVirtualRoot();
+            AddVirtualRoot();
             int number = 1;
             foreach (var block in Tree.Function.BasicBlocks)
             {
                 Count("roots.blocks.scanned");
                 if (HasForwardSuccessors(block)) continue;
                 roots.Add(block);
-                number = finder.RunDFS(block, number, 0);
+                number = RunDFS(block, number, 0);
                 Count("roots.trivial");
             }
             bool hasNonTrivialRoots = Tree.Function.BasicBlocks.Count + 1 != number;
@@ -37,23 +36,28 @@ public sealed partial class LlvmDominatorTree
             {
                 foreach (var block in Tree.Function.BasicBlocks)
                 {
-                    if (finder.GetInfo(block).DFSNumPlus1 != 0) continue;
-                    successorOrder ??= finder.CreateSuccessorOrder();
-                    int newNumber = finder.RunDFS(block, number, number, reverse: true, successorOrder);
-                    LlvmBasicBlock furthestAway = finder.numToNode[newNumber - 1]!;
+                    if (GetInfo(block).DFSNumPlus1 != 0) continue;
+                    successorOrder ??= CreateSuccessorOrder();
+                    int newNumber = RunDFS(block, number, number, reverse: true, successorOrder);
+                    LlvmBasicBlock furthestAway = numToNode[newNumber - 1]!;
                     roots.Add(furthestAway);
                     Count("roots.nontrivial_candidates");
                     for (int index = newNumber; index-- > number;)
                     {
-                        finder.infos[finder.numToNode[index]!] = new();
-                        finder.numToNode.RemoveAt(finder.numToNode.Count - 1);
+                        infos[numToNode[index]!] = new();
+                        numToNode.RemoveAt(numToNode.Count - 1);
                         Count("roots.forward_dfs_nodes.reset");
                     }
-                    number = finder.RunDFS(furthestAway, number, 0);
+                    number = RunDFS(furthestAway, number, 0);
                 }
             }
             Debug.Assert(Tree.Function.BasicBlocks.Count + 1 == number);
-            if (hasNonTrivialRoots) finder.RemoveRedundantRoots(roots);
+            if (hasNonTrivialRoots)
+            {
+                RemoveRedundantRoots(roots);
+                Clear();
+                Count("roots.discovery.nontrivial_requires_renumbering");
+            }
             Tree.Roots = roots.AsReadOnly();
             Count("roots.selected", (ulong)roots.Count);
         }

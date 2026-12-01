@@ -93,11 +93,16 @@ an ordinary pointer store. This clears the stdout/Text part of the
 The typed guest call ABI forwards pending Number/Bool arguments and returns
 within a submission. A prompt return observes the selected value while its
 frame and work owner are live. Ready-only session cells can publish isolated
-metadata reads without persisting a different ABI. Genuinely deferred
-scalar bindings still require a persistent scalar lane: waiting at their
-declaration can block a later producer, including a writer that releases a
-child's exit status. Input still observes the
-prompt's shared reader at publication. A String root with a selected mixed
+metadata reads without persisting a different ABI. Selected session scalar
+cells and user Object scalar fields reserve stable completion tails at first
+materialization; later pending stores never move an existing alias. Only
+selected fields use the mixed scalar path. Waiting at a declaration would
+block a later producer, including a writer that releases a child's exit
+status. Input joins the prompt's shared reader at foreground handoff and
+publishes its already-completed Text without demanding dependent conversions.
+See [session input carriers](session-input-carriers.md) for reservation,
+retention, exact normalized-slot reconciliation and compatibility evidence.
+A String root with a selected mixed
 lane can retain a FileRead job as well as process output: only initialized
 cells holding an actual FileRead completion retain that work. The original
 read lease stays in the file-effect frontier, but new work uses the current

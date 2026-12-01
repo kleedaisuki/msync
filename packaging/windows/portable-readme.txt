@@ -2,8 +2,9 @@
 
 Portable package: extract the complete ZIP, then run bin\msync.exe --help.
 The ZIP changes no PATH, registry, user configuration or SSH accounts. Add its
-bin directory to your user PATH yourself if desired; keep e_sqlite3.dll beside
-msync.exe and retain the remaining documentation and license information. Do not
+bin directory to your user PATH yourself if desired; keep e_sqlite3.dll,
+LLVM-C.dll and llvm-runtime.json beside msync.exe and retain the remaining
+documentation and license information. No system LLVM installation is needed. Do not
 copy only the executable away from its native library payload.
 
 Installer: run msync-VERSION-windows-x86_64-setup.exe. Installation is per-user,
@@ -32,7 +33,7 @@ No OS feature, SSH server, account, runtime redistributable or administrator
 component is installed automatically.
 
 The supplied executable uses .NET 10 Native AOT and needs no installed .NET
-runtime or ICU package. The complete native SQLite payload ships in bin.
+runtime or ICU package. The complete native SQLite and pinned LLVM ORC payload ships in bin.
 manifest.sha256 lists SHA-256 hashes of all other portable payload files;
 SHA256SUMS on the official GitHub Release covers the downloaded ZIP and installer.
 These hashes detect corruption,

@@ -66,7 +66,11 @@ public static partial class LlvmHpirLowerer
                 var union = !cell.Aliased && cell.Global.ValueType is LlvmStructType { Elements.Count: 1 } record
                     ? SessionUnion(record.Elements[0]) : null;
                 GlobalOrigin binding = new(cell.Global, cell.Location.Value, cell.Layout, false,
-                    new(cell.Slot, graph.Types[cell.Type].Kind, cell.Aliased) { Union = union });
+                    new(cell.Slot, graph.Types[cell.Type].Kind, cell.Aliased)
+                    {
+                        Union = union,
+                        Completion = !cell.Aliased && sessionScalarLayouts.Contains(cell.Layout) ? AlignWord(OriginalExtent(cell.Layout)) : -1
+                    });
                 origins.Add(cell.Global, binding);
                 origins.Add(guard, binding with { Guard = true });
                 if (cell.Aliased) (sessionAliasLinks ??= []).Add(cell.Slot, cell.Global);

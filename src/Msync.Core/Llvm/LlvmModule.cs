@@ -13,7 +13,7 @@ public sealed partial class LlvmModule
     public LlvmTriple TargetTriple { get; set; } = new();
     public bool SemanticInterposition { get; set; }
     public LlvmDataLayout DataLayout { get; set; } = new();
-    public LlvmValueSymbolTable ValueSymbolTable { get; } = new();
+    public LlvmValueSymbolTable ValueSymbolTable { get; }
     public IReadOnlyList<LlvmFunction> Functions { get; }
     public IReadOnlyList<LlvmGlobalVariable> GlobalVariables { get; }
     // Module.cpp getThreadModel/setThreadModel: the optional field represents
@@ -23,6 +23,7 @@ public sealed partial class LlvmModule
     public LlvmModule(string moduleId, LlvmContext context)
     {
         Context = context;
+        ValueSymbolTable = new(context);
         ModuleIdentifier = moduleId;
         SourceFileName = moduleId;
         Functions = functions.AsReadOnly();

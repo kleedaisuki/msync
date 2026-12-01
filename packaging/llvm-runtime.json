@@ -1,0 +1,32 @@
+{
+  "version": "22.1.8",
+  "variant": "msync-sha256-orc-v1",
+  "bridge": {
+    "abi": "LLVMMsyncSHA256V1",
+    "source": "native/llvm_sha256.cpp",
+    "cmake": "native/llvm_sha256.cmake"
+  },
+  "major": 22,
+  "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/llvm-project-22.1.8.src.tar.xz",
+  "sha256": "922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888",
+  "bytes": 167061596,
+  "components": [
+    "core",
+    "irreader",
+    "orcjit",
+    "native",
+    "passes",
+    "target",
+    "support",
+    "object"
+  ],
+  "filenames": {
+    "linux-x64": "libLLVM.so.22.1",
+    "linux-arm64": "libLLVM.so.22.1",
+    "win-x64": "LLVM-C.dll"
+  },
+  "orc_bridge": {
+    "abi": "LLVMMsyncOrcV1",
+    "source": "native/llvm_orc.cpp"
+  }
+}

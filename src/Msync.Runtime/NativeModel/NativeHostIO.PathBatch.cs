@@ -33,6 +33,8 @@ public static partial class NativeHostIO
         if (remote.Length == 0)
         {
             if (replace) await ReplaceLocalCohortAsync(sources, destination, context, token);
+            else if (OperatingSystem.IsLinux())
+                await Task.Run(() => CopyLocalSmallCohortAsync(sources, destination, context, token), token);
             else
                 foreach (var source in sources)
                     await CopyLocalPathAsync(source, PhysicalTargetPath(destination, source, context, true),
@@ -43,6 +45,53 @@ public static partial class NativeHostIO
             await DownloadAsync(remote, destination, context, true, replace, token);
         else
             await CopyMixedLocalCohortAsync(sources, destination, context, replace, token);
+    }
+
+    private static async Task CopyLocalSmallCohortAsync(NativePathValue[] sources, NativePathValue destination,
+        NativeRuntimeContext context, CancellationToken token)
+    {
+        using var trace = context.Timeline?.Begin("file.cohort.local");
+        trace?.SetAttribute("destination.raw", destination.Raw);
+        trace?.SetMetric("cohort.selected", sources.Length);
+        long admitted = 0, fallback = 0;
+        using var cohort = new TransferFiles.SmallFileCohort(token, context.BufferSize, context.Timeline);
+        try
+        {
+            string root = context.LocalPath(destination);
+            trace?.SetAttribute("destination.resolved_path", root);
+            for (int index = 0; index < sources.Length; index++)
+            {
+                NativePathValue source = sources[index];
+                string target, input;
+                {
+                    using var project = context.Timeline?.Begin("file.cohort.project");
+                    project?.SetAttribute("source.raw", source.Raw);
+                    project?.SetAttribute("destination.raw", destination.Raw);
+                    project?.SetMetric("cohort.source_index", index);
+                    try
+                    {
+                        target = PhysicalTargetPath(destination, source, context, true);
+                        project?.SetAttribute("destination.resolved_path", target);
+                        input = context.LocalPath(source);
+                        project?.SetAttribute("source.resolved_path", input);
+                    }
+                    catch (Exception error) { project?.Fail(error); cohort.Finish(); throw; }
+                }
+                if (cohort.TryCopy(input, target, root, index)) { admitted++; continue; }
+                fallback++;
+                await CopyLocalPathAsync(source, target, context, true, false, token);
+            }
+            cohort.Finish();
+        }
+        catch (Exception error) { trace?.Fail(error); throw; }
+        finally
+        {
+            trace?.SetMetric("cohort.admitted", admitted);
+            trace?.SetMetric("cohort.queued", cohort.QueuedFiles);
+            trace?.SetMetric("cohort.same_nodes", cohort.SameNodes);
+            trace?.SetMetric("cohort.probe_barriers", cohort.ProbeBarriers);
+            trace?.SetMetric("cohort.fallbacks", fallback);
+        }
     }
 
     private static void ValidatePathNames(IReadOnlyList<NativePathValue> sources)

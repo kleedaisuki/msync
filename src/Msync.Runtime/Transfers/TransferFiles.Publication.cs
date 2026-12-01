@@ -6,10 +6,12 @@ internal static partial class TransferFiles
 {
     internal sealed class PublicationQueue(CancellationToken token, RuntimeTimeline? timeline) : IDisposable
     {
-        internal const int MaximumPendingFiles = 4;
+        internal const int MaximumPendingFiles = 8;
         internal const int MaximumFileBytes = 64 * 1024;
         private readonly Queue<StagedFile> pending = new(MaximumPendingFiles);
         private FileSyncQueue? syncs;
+
+        internal bool HasPendingFiles => pending.Count != 0;
 
         internal void Reserve()
         {
@@ -54,12 +56,13 @@ internal static partial class TransferFiles
 
     internal sealed class FileSyncQueue(RuntimeTimeline? timeline) : IDisposable
     {
+        private const int MaximumWorkers = 4;
         private readonly BlockingCollection<Task> pending = new(PublicationQueue.MaximumPendingFiles);
-        private readonly List<Thread> workers = new(PublicationQueue.MaximumPendingFiles);
+        private readonly List<Thread> workers = new(MaximumWorkers);
 
         internal Task Submit(Action action)
         {
-            if (workers.Count < PublicationQueue.MaximumPendingFiles) StartWorker();
+            if (workers.Count < MaximumWorkers) StartWorker();
             Task sync = new(action, CancellationToken.None, TaskCreationOptions.DenyChildAttach);
             pending.Add(sync);
             return sync;
@@ -69,7 +72,7 @@ internal static partial class TransferFiles
         {
             using var trace = timeline?.Begin("file.sync.worker.start");
             trace?.SetMetric("worker.index", workers.Count);
-            trace?.SetMetric("workers.capacity", PublicationQueue.MaximumPendingFiles);
+            trace?.SetMetric("workers.capacity", MaximumWorkers);
             try
             {
                 Thread worker = new(Run) { IsBackground = true, Name = "msync-file-sync" };

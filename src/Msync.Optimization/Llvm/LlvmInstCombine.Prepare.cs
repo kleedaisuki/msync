@@ -18,16 +18,27 @@ public static partial class LlvmInstCombine
         private bool PrepareWorklistCore()
         {
             bool changed = false;
-            HashSet<LlvmBasicBlock> liveBlocks = [];
+            // RPO has unique members. In the common all-reachable case only
+            // blocks rejected below need bookkeeping.
+            HashSet<LlvmBasicBlock>? dead = null;
+            if (RPOT.Count != F.BasicBlocks.Count)
+            {
+                dead = new(F.BasicBlocks);
+                Count("prepare.blocks.partial-rpo");
+            }
             List<LlvmInstruction> initial = [];
             Dictionary<LlvmConstant, LlvmConstant>? foldedConstants = null;
             foreach (LlvmBasicBlock block in RPOT)
             {
                 Count("prepare.blocks.visited");
-                if (block != F.BasicBlocks[0] && LlvmDominatorTree.Predecessors(block).All(predecessor =>
-                    DeadEdges.Contains((predecessor, block)) || DT.Dominates(block, predecessor)))
-                { HandleOnlyLiveSuccessor(block, null); continue; }
-                liveBlocks.Add(block);
+                if (block != F.BasicBlocks[0] && !HasLiveIncomingEdge(block))
+                {
+                    (dead ??= []).Add(block);
+                    Count("prepare.blocks.rejected");
+                    HandleOnlyLiveSuccessor(block, null);
+                    continue;
+                }
+                dead?.Remove(block);
                 for (LlvmInstruction? instruction = block.FirstInstruction; instruction is not null;)
                 {
                     LlvmInstruction current = instruction;
@@ -42,8 +53,10 @@ public static partial class LlvmInstCombine
                         changed = true;
                         continue;
                     }
-                    foreach (LlvmUse operand in current.OperandUses)
+                    Count("prepare.operands.scanned", (ulong)current.OperandCount);
+                    for (int operandIndex = 0; operandIndex < current.OperandCount; ++operandIndex)
                     {
+                        LlvmUse operand = current.GetOperandUse(operandIndex);
                         if (operand.Value is not LlvmConstant expression || expression is not (LlvmConstantExpr or LlvmConstantVector)) continue;
                         foldedConstants ??= [];
                         if (!foldedConstants.TryGetValue(expression, out LlvmConstant? folded))
@@ -81,13 +94,7 @@ public static partial class LlvmInstCombine
                     }
                 }
             }
-            foreach (LlvmBasicBlock block in F.BasicBlocks)
-            {
-                if (liveBlocks.Contains(block)) continue;
-                uint erased = LlvmLocalCfg.RemoveAllNonTerminatorAndEHPadInstructions(block, Metrics);
-                changed |= erased != 0;
-                Count("prepare.dead-instructions", erased);
-            }
+            if (dead is { Count: > 0 }) changed |= RemoveDeadBlockInstructions(dead);
             Worklist.Reserve(initial.Count);
             for (int index = initial.Count - 1; index >= 0; --index)
             {
@@ -110,6 +117,26 @@ public static partial class LlvmInstCombine
                             { phi.SetOperand(index, LlvmPoisonValue.Get(phi.Type)); changed = true; Count("prepare.phi-inputs-poisoned"); }
                 }
             }
+        }
+        private bool HasLiveIncomingEdge(LlvmBasicBlock block)
+        {
+            foreach (LlvmBasicBlock predecessor in LlvmDominatorTree.PredecessorEdges(block, Metrics))
+                if (!DeadEdges.Contains((predecessor, block)) && !DT.Dominates(block, predecessor))
+                    return true;
+            return false;
+        }
+        private bool RemoveDeadBlockInstructions(HashSet<LlvmBasicBlock> dead)
+        {
+            bool changed = false;
+            foreach (LlvmBasicBlock block in F.BasicBlocks)
+            {
+                if (!dead.Contains(block)) continue;
+                Count("prepare.blocks.cleaned");
+                uint erased = LlvmLocalCfg.RemoveAllNonTerminatorAndEHPadInstructions(block, Metrics);
+                changed |= erased != 0;
+                Count("prepare.dead-instructions", erased);
+            }
+            return changed;
         }
         private Dictionary<string, string> Attributes() => new() { ["function.name"] = F.Name };
     }

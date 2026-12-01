@@ -20,6 +20,17 @@ public sealed partial class LlvmContext
     internal readonly Dictionary<(LlvmType, uint), LlvmTypedPointerType> TypedPointerTypes = new();
     internal readonly Dictionary<LlvmTypeKey, LlvmTargetExtensionType> TargetExtTypes = new();
     internal readonly Dictionary<LlvmValue, LlvmValueName> ValueNames = new();
+    internal CompilationTrace? NameTrace { get; private set; }
+    internal NameObservation ObserveNames(CompilationTrace? trace)
+    {
+        var observation = new NameObservation(this, NameTrace);
+        NameTrace = trace?.Detail;
+        return observation;
+    }
+    internal readonly struct NameObservation(LlvmContext context, CompilationTrace? previous) : IDisposable
+    {
+        public void Dispose() => context.NameTrace = previous;
+    }
     // IROptions.td: non-global-value-max-name-size.
     public int NonGlobalValueMaxNameSize { get; set; } = 1024;
     public bool ShouldDiscardValueNames { get; private set; }

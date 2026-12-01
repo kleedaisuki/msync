@@ -19,6 +19,7 @@ public sealed record EditorAnalysis(IReadOnlyList<SemanticOccurrence> Occurrence
     public IReadOnlyList<SourceSpan> RegexSpans { get; init; } = [];
     public IReadOnlyList<SourceSpan>? NumberSpans { get; init; }
     public IReadOnlyList<EditorSymbol> Symbols { get; init; } = [];
+    public IReadOnlyList<EditorLexeme>? Lexemes { get; internal init; }
     internal static EditorAnalysis Join(EditorAnalysis prefix, EditorAnalysis suffix, int boundary,
         string sourceName, string source) => suffix with
         {

@@ -35,6 +35,11 @@ public static partial class LlvmHpirLowerer
                 var value = phi.GetIncomingValue(incoming);
                 if (geometry.MixedTextResult(phi))
                     moves.Add(new(TextTag(phi), TextTag(value), HpirWidth.U8, phi.Source));
+                if (TextCell(phi))
+                {
+                    moves.Add(new(Location(phi), TextAddress(phi, value), HpirWidth.U64, phi.Source));
+                    continue;
+                }
                 if (FutureCell(phi))
                 {
                     AddCarrierMoves(moves, phi, value, phi.Source);

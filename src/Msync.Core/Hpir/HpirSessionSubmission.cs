@@ -17,6 +17,8 @@ public sealed record HpirSessionSubmission(HpirProgram Program, int Generation, 
     internal int ReturnBytes { get; init; }
     internal HpirSessionUnion? ResultUnion { get; init; }
     internal bool AdmitsRetainedWork { get; init; }
+    internal bool HasScalarCompletions { get; init; }
+    internal bool HasScopeCompletions { get; init; }
     internal bool StreamsRange { get; init; }
     internal bool DisplaysFutureScope { get; init; }
     internal IReadOnlyList<HpirSessionRetirement>? Retirements { get; init; }
@@ -25,6 +27,7 @@ public sealed record HpirSessionSubmission(HpirProgram Program, int Generation, 
 public readonly record struct HpirSessionCell(int Slot, TypeKind Kind, bool Aliased)
 {
     internal HpirSessionUnion? Union { get; init; }
+    internal int Completion { get; init; } = -1;
 }
 
 internal readonly record struct HpirSessionField(string Name, int Offset, TypeKind Kind, HpirSessionUnion? Union,
@@ -42,6 +45,7 @@ public readonly record struct HpirSessionValue(TypeKind Kind, ulong Bits, string
     HpirSessionProcess? Process = null, NativeConnection? Connection = null)
 {
     internal HpirSessionSnapshot? Snapshot { get; init; }
+    internal bool InputReadyStorage { get; init; }
     public double Number => BitConverter.UInt64BitsToDouble(Bits);
     public bool Boolean => Bits != 0;
 }

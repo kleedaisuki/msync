@@ -129,3 +129,64 @@ taskset -c 10 python3 tests/Msync.EndToEnd/ordered_lookup_journey.py \
   --binary artifacts/benchmarks/deep-optimization/candidate/msync \
   --output artifacts/benchmarks/deep-optimization/containers/integrated-journey.json
 ```
+
+## 2026-12-01: eager Set snapshots without an intermediate chain
+
+`Set.snapshot` previously walked the tree into `_Chain`, then walked that
+intermediate chain again to materialize the returned Range. It now generates
+exactly `self.count` values directly from the existing ordered successor walk
+and eagerly materializes once. It neither invokes the order policy nor changes
+its effects; membership is still captured before return, while Object elements
+retain identity. No tree, key, page layout or serialized format changed.
+
+The isolated algorithm comparison prefixes frozen before/after stdlib source to
+the same original benchmark, compiles and binds outside timing, then runs the
+same Native AOT host (`deep-optimization/candidate/msync`, SHA recorded). CPU10,
+one warmup and 21 alternating process pairs, exact independent-oracle stdout:
+
+| Set workload | CPU p50 before/after ms | Median paired CPU change | Whole-process Callgrind instructions before/after |
+| --- | ---: | ---: | ---: |
+| Reference window | 78.620 / 76.074 | +0.25% (flat) | 259,147,773 / 248,736,636 (−4.02%) |
+| Broad expiration window | 115.842 / 100.584 | −14.56% | 375,504,832 / 322,347,876 (−14.16%) |
+
+Reference wall paired change was −1.18%; broad wall paired change was −14.22%.
+Whole-process Callgrind is simulated executed-instruction evidence, not hardware
+PMU counts. Source-overlay latency isolates this algorithm and is not the final
+integrated all-benchmark speedup. An observed Set profile removes 3,866 guest
+objects (47,069 to 43,203), payload bytes fall from 1,295,444 to 1,109,836, and
+collections fall from eight to seven.
+
+A parallel direct B+ entries prototype was measured and removed: despite fewer
+guest operations, its native whole-process instruction count was essentially
+unchanged (275,536,685 to 275,764,221, +0.08%). The final production source only
+changes Set snapshot. No flat-array B+ representation or special comparator
+path was introduced.
+
+`tests/Msync.EndToEnd/container_snapshot_journey.py` passes 15 public-module
+journeys through integrated Native AOT `mature-jit/candidate-r4/msync`: O0 source,
+O2 portable object and source-free bound execution for five cases. Number,
+String and Object Set snapshots cover empty carriers, case-folded order policy
+with unchanged comparator effects, retained membership after alias-clear and
+retained element identity after mutation. Unchanged B+ controls check wrapper
+mutation independence, retained Object aliases and membership after clear.
+B+ Object entry values preserve their existing erased schema and require the
+explicit record cast; the test does not silently strengthen that API.
+
+Receipts: `artifacts/benchmarks/mature-jit/aggregates/snapshot/` retains frozen
+before/final source, bound payloads, raw 21 pairs, compressed Callgrind/census,
+stdout, source-overlay and integrated acceptance. The rejected B+ source is
+explicitly labeled and its noisy preliminary latency is not claimed as a gain.
+
+### Remaining bound B+ boundary
+
+The actual unchanged B+ bound artifact through candidate-r4 executes 228,057,644
+Callgrind instructions. Exclusive `Execute` accounts for 29.63%, generated code
+12.70%, artifact rehydration 12.14%, `InvokeImport` 3.44% and `CopyArguments`
+1.94%. Runtime census counts 33,480 machine entries and 21,246 AllocateObject
+services; heap allocation itself is only 0.69% exclusive. This points to the
+owning executor/service transition, not a different tree data structure or
+malloc implementation. Any direct allocation bridge must preserve adopted VM
+stack ownership, exact safepoint root publication, cancellation, source-aware
+OOM failures and the existing census; duplicating allocation semantics inside a
+second emitter is not justified. Raw profile and unchanged output are in
+`aggregates/residual-r4/`.

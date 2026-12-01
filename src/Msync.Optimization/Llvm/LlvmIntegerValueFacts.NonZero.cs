@@ -27,7 +27,7 @@ public static partial class LlvmKnownBitsAnalysis
         if (IsKnownNonZeroFromAssume(value, context, tree, metrics, assumptions, allowEphemerals, conditions, condContext)) return true;
         if (depth++ >= MaxDepth) { Count(metrics, "value_facts.nonzero.depth_limit"); return false; }
         if (value is LlvmInstruction instruction && IsKnownNonZeroFromOperator(instruction, depth, context, tree, metrics, useInstructionInfo, assumptions, allowEphemerals, conditions, condContext)) return true;
-        if (IsNonZeroFromDominatingCondition(value, context, tree, metrics, useInstructionInfo, assumptions, allowEphemerals, conditions, condContext)) return true;
+        if (IsNonZeroFromDominatingCondition(value, context, tree, metrics, allowEphemerals)) return true;
         var stripped = StripNullTest(value);
         return stripped is not null && IsKnownNonZero(stripped, depth, context, tree, metrics, useInstructionInfo, assumptions, allowEphemerals, conditions, condContext);
     }

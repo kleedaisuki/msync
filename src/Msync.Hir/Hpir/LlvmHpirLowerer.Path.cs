@@ -253,7 +253,7 @@ public static partial class LlvmHpirLowerer
         {
             if (transfer.Mode != LlvmFileOutMode.Transfer || !Geometry.IsPathRecord(transfer.Destination.Type))
                 return false;
-            if (TryLiveSelectionTransfer(transfer) || TryPathBatchTransfer(transfer)) return true;
+            if (TryLiveSelectionTransfer(transfer) || TryPathBatchTransfer(transfer) || TryPathSnapshotTransfer(transfer)) return true;
             if (TryLiveScalarTextTransfer(transfer)) return true;
             if (KnownPathUnion(transfer.Value) && !FutureRoot(transfer.Value))
             {

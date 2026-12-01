@@ -29,6 +29,7 @@ internal static unsafe partial class HpirExecutor
                 *(HpirTextCompletion*)completion = source.Ready
                     ? new(source.Value is { } line ? context.Publish(line, collect: false) : 0)
                     : new(0, Job: source.JobId, Kind: HpirTextCompletionKind.Input);
+                work.TrackInputCell(completion, site, heap!);
                 Write(frame, destination, completion);
                 if (source.JobId != 0 && work.ScopeFrame(active) is var owner && owner != 0)
                     work.TrackGuestJob(source.JobId, owner, completion, heap!);
@@ -55,7 +56,11 @@ internal static unsafe partial class HpirExecutor
                 completion = Read<nint>(frame, arguments[0]);
                 nint scalar = Allocate(program, ref heap, active, pc, import.Binding, 1, diagnostics, counts, clear: false);
                 if (import.Service == HpirService.TextIsNull) HpirFuture.PublishTextIsNull(scalar, completion);
-                else HpirFuture.PublishTextNumber(scalar, completion, active->Function, pc);
+                else if (import.Service == HpirService.TextParseBool)
+                    HpirFuture.PublishTextBool(scalar, completion, active->Function, pc,
+                        heap!.RememberOrigin(program, diagnostics, active->Function, pc));
+                else HpirFuture.PublishTextNumber(scalar, completion, active->Function, pc,
+                    heap!.RememberOrigin(program, diagnostics, active->Function, pc));
                 Write(frame, destination, scalar);
                 return;
         }
@@ -162,8 +167,19 @@ internal readonly unsafe struct HpirTextDemandContext(HpirProgram program, HpirH
         return HpirExecutor.AllocatePayload(program, heap, active, pc, layout, elements, diagnostics, counts, clear: false);
     }
 
-    internal double Parse(nint text, int function, int instruction) =>
-        HpirExecutor.ParseNumber(text, diagnostics, function, instruction, counts);
+    internal double Parse(nint text, int function, int instruction, int originToken = 0)
+    {
+        HpirDiagnosticOrigin? origin = heap.Origin(originToken);
+        return HpirExecutor.ParseNumber(text, diagnostics, origin.HasValue ? active->Function : function,
+            origin.HasValue ? pc : instruction, counts, origin);
+    }
+
+    internal byte ParseBool(nint text, int function, int instruction, int originToken = 0)
+    {
+        HpirDiagnosticOrigin? origin = heap.Origin(originToken);
+        return HpirExecutor.ParseBoolean(text, diagnostics, origin.HasValue ? active->Function : function,
+            origin.HasValue ? pc : instruction, origin);
+    }
 
     internal MsyncException Attribute(MsyncException error, int function, int instruction) => function < 0
         ? error : new MsyncException(error.Message, diagnostics.Source(function, instruction), error);

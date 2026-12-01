@@ -130,6 +130,9 @@ public static partial class LlvmHpirLowerer
             if (layoutIds.TryGetValue(logical, out int id))
             {
                 if (id < inheritedLayoutCount) ++inheritedLayoutHits;
+                if (futureFieldsByLayout.ContainsKey(logical) && Layouts[id].Size < RequiredFutureExtent(logical))
+                    throw new MsyncException("An existing fixed record cannot add deferred scalar storage.", source)
+                    { DiagnosticCode = "E0400" };
                 return id;
             }
             if (!structs.TryGetValue(logical, out var structure))

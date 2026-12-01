@@ -92,3 +92,15 @@ before/after LLVM text. It snapshots the initially defined functions because
 intrinsic declarations may be appended during the pass. No timing measurement
 or separate worker build is part of this family; execution receipts are
 root-owned and publication alone is not a passing result.
+
+## Indexed operand ownership
+
+The GEP visitor and shared simplifier use the instruction's internal readonly
+indexed operand view rather than eagerly copying `Indices` on every visit.
+Public enumeration and static helper signatures are unchanged. The view is
+read only during a query; normalization returns immediately after mutating an
+index, so no retained predicate or copied index can become stale. Zero/constant
+predicates walk current operand slots, and type-layout work is demand-owned.
+See the [measured compiler refinement](../benchmarks/compiler-instcombine-work-20261201.md)
+for recording-off native profiles, allocation measurements and mutation/vector
+acceptance.

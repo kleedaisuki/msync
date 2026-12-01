@@ -2433,16 +2433,13 @@ object Set {
     },
     snapshot: fn(self) {
         let tree = self;
-        let output = _Chain::empty(decltype($std::ranges::front(self::seed)));
         let index = _set_edge(tree, tree::root, true);
-        loop {
-            if index::nil {
-                break;
-            };
-            _Chain::push(output, _set_key(self, index));
+        let values = $std::ranges::generate(self::count, fn(_) {
+            let value? = _set_key(self, index);
             index = _set_next(tree, index);
-        };
-        _Chain::take(output)
+            value
+        });
+        $std::ranges::materialize(values)
     },
     range: fn(self, lower?, upper?) {
         let tree = self;

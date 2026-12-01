@@ -49,6 +49,27 @@ internal static unsafe partial class HpirFuture
         internal int Instruction;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BoolFromText
+    {
+        internal Cell<byte> Completion;
+        internal int Function;
+        internal int Instruction;
+    }
+
+    internal static readonly int DependencyOffset = (int)Marshal.OffsetOf<Header>(nameof(Header.Left));
+    internal static readonly int RightDependencyOffset = (int)Marshal.OffsetOf<Header>(nameof(Header.Right));
+    internal static readonly int OperationOffset = (int)Marshal.OffsetOf<Header>(nameof(Header.Operation));
+    internal static readonly int PayloadOffset = sizeof(Header);
+
+    internal static int LiftOperandOffset(HpirWidth input, HpirWidth output, bool right)
+    {
+        string name = right ? nameof(Lifted<double, double>.Right) : nameof(Lifted<double, double>.Left);
+        if (input == HpirWidth.U8) return (int)Marshal.OffsetOf<Lifted<byte, byte>>(name);
+        return output == HpirWidth.U8 ? (int)Marshal.OffsetOf<Lifted<double, byte>>(name)
+            : (int)Marshal.OffsetOf<Lifted<double, double>>(name);
+    }
+
     internal static HpirLayout CompletionLayout<T>() where T : unmanaged => new(sizeof(Cell<T>), 8, []);
     internal static HpirLayout LiftLayout<TInput, TResult>() where TInput : unmanaged where TResult : unmanaged =>
         new(sizeof(Lifted<TInput, TResult>), 8, [0, 8]);
@@ -69,11 +90,19 @@ internal static unsafe partial class HpirFuture
     }
 
     internal static bool ReadyNumber(nint pointer, out double value)
+        => TryReady(pointer, out value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryReady<T>(nint pointer, out T value) where T : unmanaged
     {
-        var cell = (Cell<double>*)pointer;
-        bool ready = cell->Header.Operation == HpirFutureOperation.Ready;
-        value = ready ? cell->Value : default;
-        return ready;
+        var cell = (Cell<T>*)pointer;
+        if (cell->Header.Operation == HpirFutureOperation.Ready)
+        {
+            value = cell->Value;
+            return true;
+        }
+        value = default;
+        return false;
     }
 
     internal static void PublishGuestNumber(nint pointer, int child) =>
@@ -88,10 +117,18 @@ internal static unsafe partial class HpirFuture
     internal static void PublishTextIsNull(nint pointer, nint text) =>
         *(Cell<byte>*)pointer = new() { Header = new() { Operation = HpirFutureOperation.TextIsNull, Left = text } };
 
-    internal static void PublishTextNumber(nint pointer, nint text, int function, int instruction) =>
+    internal static void PublishTextNumber(nint pointer, nint text, int function, int instruction, int origin = 0) =>
         *(NumberFromText*)pointer = new()
         {
-            Completion = new() { Header = new() { Operation = HpirFutureOperation.TextParseNumber, Left = text } },
+            Completion = new() { Header = new() { Operation = HpirFutureOperation.TextParseNumber, Left = text, Job = origin } },
+            Function = function,
+            Instruction = instruction
+        };
+
+    internal static void PublishTextBool(nint pointer, nint text, int function, int instruction, int origin = 0) =>
+        *(BoolFromText*)pointer = new()
+        {
+            Completion = new() { Header = new() { Operation = HpirFutureOperation.TextParseBool, Left = text, Job = origin } },
             Function = function,
             Instruction = instruction
         };
@@ -173,7 +210,7 @@ internal static unsafe partial class HpirFuture
                     ++shared;
                     continue;
                 }
-                bool externalProjection = operation is HpirFutureOperation.TextIsNull or HpirFutureOperation.TextParseNumber
+                bool externalProjection = operation is HpirFutureOperation.TextIsNull or HpirFutureOperation.TextParseNumber or HpirFutureOperation.TextParseBool
                     or HpirFutureOperation.ProcessExit or HpirFutureOperation.ProcessSuccess;
                 nint child = externalProjection ? 0 : Pending(cell->Left) ? cell->Left : Pending(cell->Right) ? cell->Right : 0;
                 if (child == 0 && cell->Operation == HpirFutureOperation.MathTriple
@@ -235,7 +272,7 @@ internal static unsafe partial class HpirFuture
         HpirFutureOperation.HostNumber or HpirFutureOperation.HostBool => work!.Waiting(header->Job),
         HpirFutureOperation.ProcessExit or HpirFutureOperation.ProcessSuccess =>
             work!.Waiting(((HpirProcessHandle*)header->Left)->Job),
-        HpirFutureOperation.TextIsNull or HpirFutureOperation.TextParseNumber => text.Waiting(header->Left, work),
+        HpirFutureOperation.TextIsNull or HpirFutureOperation.TextParseNumber or HpirFutureOperation.TextParseBool => text.Waiting(header->Left, work),
         HpirFutureOperation.GuestNumber => work!.Guests!.Waiting(header->Job),
         _ => null
     };
@@ -270,8 +307,15 @@ internal static unsafe partial class HpirFuture
                 break;
             case HpirFutureOperation.TextParseNumber:
                 var projection = (NumberFromText*)header;
+                int numberOrigin = header->Job;
                 nint contents = text.Demand(header->Left, owner, trace, token);
-                projection->Completion.Value = text.Parse(contents, projection->Function, projection->Instruction);
+                projection->Completion.Value = text.Parse(contents, projection->Function, projection->Instruction, numberOrigin);
+                break;
+            case HpirFutureOperation.TextParseBool:
+                var boolean = (BoolFromText*)header;
+                int boolOrigin = header->Job;
+                nint boolText = text.Demand(header->Left, owner, trace, token);
+                boolean->Completion.Value = text.ParseBool(boolText, boolean->Function, boolean->Instruction, boolOrigin);
                 break;
             case HpirFutureOperation.MathNumber:
                 CompleteMath((MathNode<double>*)header, text);
