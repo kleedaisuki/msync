@@ -30,9 +30,10 @@ extension has its own corresponding dependency notices.
 - Wcwidth.Sources 4.0.1: MIT [license at the source package's recorded commit](https://github.com/spectreconsole/wcwidth/blob/64a3f523d5dc27124e04ff9079137ac2c5c72143/LICENSE.md).
   PrettyPrompt embeds this private source dependency in its assembly, so its
   attribution is included even though it is not a separate runtime NuGet edge.
-- Microsoft.Extensions.DependencyInjection.Abstractions 7.0.0: MIT
-  [license at the package's recorded source commit](https://github.com/dotnet/runtime/blob/d099f075e45d2aa6007a22b71b45a08758559f80/LICENSE.TXT),
-  brought into the dependency graph by TextCopy.
+- .NET 11 supplies Microsoft.Extensions.DependencyInjection.Abstractions through
+  the target framework and prunes the older NuGet dependency declared by
+  TextCopy. The accompanying SDK license and third-party notices cover the
+  framework implementation.
 - Microsoft.Data.Sqlite and Microsoft.Data.Sqlite.Core 10.0.14:
   [matching EF Core release license](https://github.com/dotnet/efcore/blob/v10.0.14/LICENSE.txt).
 - SQLitePCLRaw core, provider.e_sqlite3, bundle_e_sqlite3 and lib.e_sqlite3 2.1.13:

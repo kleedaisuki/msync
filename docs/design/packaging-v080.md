@@ -227,7 +227,7 @@ Their accepted evidence was retained instead of running an unrelated blanket
 matrix for every subsequent optimizer change. Documentation updates do not
 trigger native republication.
 
-The product is published from `src/Msync.Cli/Msync.Cli.csproj` using .NET 10
+The product is published from `src/Msync.Cli/Msync.Cli.csproj` using .NET 11
 Native AOT. The retired Rust implementation remains in Git history at `v0.7.3`,
 not in the current source checkout, executable routing or release payload.
 
@@ -333,9 +333,17 @@ needed, and an expired optional historical artifact is reported explicitly.
 
 ## Dependency graph ownership
 
-`global.json` pins SDK 10.0.403, including its ILCompiler/ILLink 10.0.14 tool
-packages. CI installs that exact SDK rather than selecting a moving `10.0.x`.
+`global.json` pins SDK 11.0.100; its Native AOT compiler and linker packages
+resolve to 11.0.0. CI installs that exact SDK rather than selecting a moving band.
 SDK upgrades and dependency-lock updates are one deliberate maintenance change.
+The Linux startup packer also tracks the pinned ILCompiler's internal ELF
+layout. .NET 11 emits [sized ReadyToRun section rows](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/DependencyAnalysis/ReadyToRunHeaderNode.cs)
+and [a command length inside the hydration data](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/DependencyAnalysis/DehydratedDataNode.cs).
+The packer validates that layout and bounds fixup indexes by the symbol size;
+its build receipt records stream bytes and fixup count separately from the
+hydrated image size. The native startup image and runtime telemetry formats
+stay the same.
+
 NuGet's canonical `packages.lock.json` pins the ordinary development graph.
 Targeted publication uses `packages.linux-x64.lock.json`,
 `packages.linux-arm64.lock.json` or `packages.win-x64.lock.json`, selected by

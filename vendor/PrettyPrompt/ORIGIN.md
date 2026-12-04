@@ -35,8 +35,9 @@ screen areas, pooled cells, grapheme widths and incremental renderer.
 - `Panes/CodePane.cs`: reanchor the existing document after foreground output;
   no second input reader or terminal renderer is introduced.
 - `PrettyPrompt.csproj`: inherit neither msync's copyright nor its analyzer
-  policy; keep the original runtime/source dependencies TextCopy 6.2.1 and
-  Wcwidth.Sources 4.0.1. The NuGet-publication-only SourceLink reference is not
+  policy; inherit its target framework and keep the original runtime/source
+  dependencies TextCopy 6.2.1 and Wcwidth.Sources 4.0.1. The
+  NuGet-publication-only SourceLink reference is not
   needed for this source dependency (its pinned build tool also has NU1902).
   All generic/Linux/Windows resolution graphs are committed as lock files.
 

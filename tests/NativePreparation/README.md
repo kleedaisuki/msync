@@ -1,9 +1,14 @@
 # Native contextual preparation
 
-Build the CLI, then run `python3 tests/NativePreparation/test_journey.py` (or pass
-`--binary` for a published Native AOT executable). Each journey compiles `.mso`,
-binds `.mexe`, inspects its native plans, removes source/object inputs and runs
-from another working directory. O0 and O2 cover dead failed transfers, frozen
+The legacy plan-shape journey below expects `executionPlans` in
+`disassemble --json`. The published 0.9.7 binary and the 0.9.8 Native AOT
+build both omit that key and stop at its first assertion. Use the maintained
+[HIR artifact journey](../Msync.EndToEnd/hir_artifact_journey.py) for source-free
+execution and deleted-source diagnostics on current releases.
+
+The legacy fixture `test_journey.py` compiles `.mso`, binds `.mexe`, inspects its
+native plans, removes source/object inputs and runs from another working
+directory. O0 and O2 cover dead failed transfers, frozen
 metadata/control and regex membership, opaque writes, publication dependencies,
 known source wrappers, preservation of captured mutation, demanded Bool results,
 iterator membership, directory-merge survivors, and physical symlink aliases. Changed filesystem

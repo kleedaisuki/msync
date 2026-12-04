@@ -1,7 +1,7 @@
 # Working in msync
 
 - Available resources: 12C24G. Make full use of this budget for high-concurrency, high-throughput execution and parallel builds.
-- Product: .NET 10 Native AOT in `src/Msync.*`. Python is fully typed development
+- Product: .NET 11 Native AOT in `src/Msync.*`. Python is fully typed development
   infrastructure, never a product dependency.
 - Start with the relevant [HPIR design](docs/design/hpir.md),
   [language contract](docs/design/language-v080.md), and

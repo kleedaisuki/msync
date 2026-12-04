@@ -1,7 +1,7 @@
 # LLVM ORC runtime ownership and packaging
 
 The HPIR optimizing backend uses LLVM's maintained ORCv2 LLJIT C API.
-The .NET 10 Native AOT product owns the HPIR-to-LLVM translation, guest stack,
+The .NET Native AOT product owns the HPIR-to-LLVM translation, guest stack,
 roots, host service boundaries and diagnostics; LLVM owns instruction selection,
 register allocation, object linking and executable-memory publication. This is
 not a WebAssembly wrapper or a subprocess compiler. The physical HPIR format

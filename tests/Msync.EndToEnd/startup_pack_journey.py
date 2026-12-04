@@ -11,24 +11,68 @@ import subprocess
 import xml.etree.ElementTree as ET
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 MAGIC: int = 0x315452415453534D
 
 
-def sections(binary: bytes) -> dict[str, tuple[int, int, int]]:
+class Section(NamedTuple):
+    offset: int
+    size: int
+    kind: int
+    address: int
+    flags: int
+
+
+def sections(binary: bytes) -> dict[str, Section]:
     assert binary[:7] == b"\x7fELF\x02\x01\x01"
     table: int = struct.unpack_from("<Q", binary, 40)[0]
     stride, count, string_index = struct.unpack_from("<HHH", binary, 58)
     headers = [struct.unpack_from("<IIQQQQIIQQ", binary, table + i * stride) for i in range(count)]
     strings = headers[string_index]
     names = binary[strings[4]:strings[4] + strings[5]]
-    result: dict[str, tuple[int, int, int]] = {}
+    result: dict[str, Section] = {}
     for row in headers:
         name = names[row[0]:names.index(0, row[0])].decode("utf-8")
-        result[name] = (row[4], row[5], row[1])
+        result[name] = Section(row[4], row[5], row[1], row[3], row[2])
     return result
+
+
+def hydration_symbol(binary: bytes, tables: dict[str, Section]) -> tuple[int, int]:
+    machine, = struct.unpack_from("<H", binary, 18)
+    relative_kind = {62: 8, 183: 1027}[machine]
+    rela = tables[".rela.dyn"]
+    relative: dict[int, int] = {
+        address: addend
+        for address, info, addend in struct.iter_unpack("<QQQ", binary[rela.offset:rela.offset + rela.size])
+        if info == relative_kind
+    }
+
+    def offset(address: int) -> int:
+        return next(
+            sec.offset + address - sec.address for sec in tables.values()
+            if sec.kind != 8 and sec.flags & 2 and sec.address <= address < sec.address + sec.size
+        )
+
+    def pointer(address: int) -> int:
+        absolute = relative.get(address)
+        return absolute if absolute is not None else int(struct.unpack_from("<Q", binary, offset(address))[0])
+
+    modules = tables["__modules"]
+    headers = {
+        pointer(modules.address + i)
+        for i in range(0, modules.size, 8)
+    } - {0}
+    header, = headers
+    rows, stride, kind = struct.unpack_from("<HBB", binary, offset(header) + 12)
+    assert (stride, kind) == (16, 1)
+    row, = (
+        header + 16 + i * stride for i in range(rows)
+        if struct.unpack_from("<I", binary, offset(header) + 16 + i * stride)[0] == 207
+    )
+    size, = struct.unpack_from("<I", binary, offset(row) + 4)
+    return offset(pointer(row + 8)), size
 
 
 def digest(path: Path) -> str:
@@ -93,16 +137,23 @@ def main() -> None:
     payload = binary.read_bytes()
     tables = sections(payload)
     assert ".symtab" not in tables, "Exercise the stock stripped Native AOT publication."
-    offset, _, kind = tables[".msync.startup"]
+    reservation = tables[".msync.startup"]
+    offset = reservation.offset
     marker, image_bytes, bitmap_words, pointer_sites, stream_commands = struct.unpack_from("<5Q", payload, offset)
-    assert kind == 1 and marker == MAGIC
-    assert image_bytes == sections(native.read_bytes())[".hydrated"][1]
+    assert reservation.kind == 1 and marker == MAGIC
+    assert image_bytes == sections(native.read_bytes())[".hydrated"].size
     assert bitmap_words == (image_bytes + 511) // 512
     receipt = work / "idempotent.json"
     pack_before = (digest(binary), binary.stat().st_mtime_ns, binary.stat().st_mode)
     assert msbuild("Pack", {"Executable": binary, "ReceiptOutput": receipt}).returncode == 0
     assert pack_before == (digest(binary), binary.stat().st_mtime_ns, binary.stat().st_mode)
-    assert json.loads(receipt.read_text())["elf_sha256"] == pack_before[0]
+    data_offset, data_size = hydration_symbol(payload, tables)
+    stream_bytes, = struct.unpack_from("<i", payload, data_offset + 4)
+    fixup_entries = (data_size - stream_bytes) // 4
+    pack_receipt = json.loads(receipt.read_text())
+    assert pack_receipt["elf_sha256"] == pack_before[0]
+    assert pack_receipt["stream_bytes"] == stream_bytes > 8
+    assert pack_receipt["fixup_table_entries"] == fixup_entries > 0
     corrupt = work / "corrupt-msync"
     damaged = bytearray(payload)
     image = offset + ((40 + bitmap_words * 8 + 4095) // 4096) * 4096
@@ -113,6 +164,20 @@ def main() -> None:
     assert rejected.returncode != 0 and b"MSYNCSTARTUP002" in rejected.stdout + rejected.stderr
     assert b"Previously packed startup data" in rejected.stdout + rejected.stderr
     assert corrupt_before == digest(corrupt)
+    for label, corruption_offset, invalid, cause in (
+        ("stream-size", data_offset + 4, struct.pack("<i", data_size + 1), b"stream length is outside"),
+        ("relocation-index", data_offset + 8, b"\xfa\xff\xff\xff", b"relocation index is outside"),
+    ):
+        damaged = bytearray(payload)
+        damaged[corruption_offset:corruption_offset + len(invalid)] = invalid
+        malformed = work / f"{label}-msync"
+        malformed.write_bytes(damaged)
+        malformed_before = digest(malformed)
+        rejected = msbuild("Pack", {"Executable": malformed})
+        diagnostic = rejected.stdout + rejected.stderr
+        assert rejected.returncode != 0 and b"MSYNCSTARTUP002" in diagnostic
+        assert str(malformed).encode() in diagnostic and cause in diagnostic
+        assert malformed_before == digest(malformed)
     unpacked = work / "unpacked-msync"
     payload_without_marker = bytearray(payload)
     struct.pack_into("<Q", payload_without_marker, offset, 0)
@@ -169,7 +234,9 @@ def main() -> None:
                           **timing}
     output.write_text(json.dumps({"status": "complete", "binary_sha256": digest(binary), "reference_sha256": digest(reference),
                                   "hydrated_bytes": image_bytes, "bitmap_words": bitmap_words, "pointer_sites": pointer_sites,
-                                  "stream_commands": stream_commands, "reserve_idempotent": True, "pack_idempotent": True,
+                                  "stream_commands": stream_commands, "stream_bytes": stream_bytes,
+                                  "fixup_table_entries": fixup_entries, "malformed_hydration_rejected": True,
+                                  "reserve_idempotent": True, "pack_idempotent": True,
                                   "corruption_rejected_without_mutation": True, "unpacked_runtime_diagnostic": startup_error.stderr.decode(),
                                   "journeys": outcomes}, indent=2) + "\n")
     print("PASS: stripped native startup producer, exact Unicode/diagnostic CLI, idempotence and atomic failure")

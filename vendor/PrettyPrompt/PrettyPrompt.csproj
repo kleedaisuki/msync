@@ -29,7 +29,6 @@
 
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <!-- Compile the source-only Wcwidth.Sources types as internal so they don't leak into our public API. -->

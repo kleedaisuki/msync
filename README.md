@@ -12,7 +12,7 @@ Download the complete Native AOT package for your platform from
 [GitHub Releases](https://github.com/kleedaisuki/msync/releases) and use the
 matching VSIX for VS Code.
 
-Development requires the .NET SDK pinned in `global.json` (currently 10.0.403).
+Development requires the .NET SDK pinned in `global.json` (currently 11.0.100).
 A published executable does not require an
 installed .NET runtime. Native AOT publishing additionally requires the platform
 native compiler toolchain documented by

@@ -5,7 +5,7 @@ From the repository root:
 ```text
 dotnet run --project tests/NativeArtifactEditor
 dotnet run --project tests/NativeArtifactEditor -- produce .temp/native-editor-plan.mexe
-python3 tests/Msync.EndToEnd/artifact_view_journey.py --binary src/Msync.Cli/bin/Debug/net10.0/msync --plan-artifact .temp/native-editor-plan.mexe
+python3 tests/Msync.EndToEnd/artifact_view_journey.py --binary src/Msync.Cli/bin/Debug/net11.0/msync --plan-artifact .temp/native-editor-plan.mexe
 ```
 
 The small executable links the production renderer, rather than reproducing its

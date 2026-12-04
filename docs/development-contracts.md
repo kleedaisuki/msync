@@ -2,7 +2,7 @@
 
 ## Product and design
 
-- Product code is .NET 10 Native AOT in `src/Msync.*`; Python is typed development
+- Product code is .NET 11 Native AOT in `src/Msync.*`; Python is typed development
   infrastructure, never a product dependency. Rust is historical, not a fallback.
 - Start with the relevant design note, not historical benchmark tables.
   [HPIR](design/hpir.md),

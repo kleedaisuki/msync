@@ -15,6 +15,7 @@ public sealed class StartupPackTask : Task
     private const string SectionName = ".msync.startup";
     private const int HeaderBytes = 40;
     private const int ImageAlignment = 4096;
+    private const int HydrationHeaderBytes = 8;
 
     public string NativeObject { get; set; } = "";
     public string AssemblyOutput { get; set; } = "";
@@ -102,10 +103,10 @@ public sealed class StartupPackTask : Task
         elf.Data((ulong)image, bytes);
         Section hydrated = elf.Find(".hydrated");
         Require(hydrated.Kind == 8 && hydrated.Size == (ulong)bytes, "Linked anonymous .hydrated does not match the reservation.");
-        Range stream = elf.HydrationStream();
-        ulong destination = elf.AddSigned(stream.Address, elf.I32(stream.Offset));
+        Range data = elf.HydrationData();
+        ulong destination = elf.AddSigned(data.Address, elf.I32(data.Offset));
         Require(destination == hydrated.Address, "Hydration destination does not begin at .hydrated.");
-        Decoder decoder = new Decoder(elf, stream, destination, bytes, words);
+        Decoder decoder = new Decoder(elf, data, destination, bytes, words);
         decoder.Run();
         if (stamp == Magic)
             Require(elf.U64(header + 24) == (ulong)decoder.PointerSites && elf.U64(header + 32) == (ulong)decoder.Commands
@@ -135,44 +136,55 @@ public sealed class StartupPackTask : Task
                 + ",\n  \"bitmap_words\": " + words.ToString(CultureInfo.InvariantCulture)
                 + ",\n  \"pointer_sites\": " + PointerSites.ToString(CultureInfo.InvariantCulture)
                 + ",\n  \"stream_commands\": " + StreamCommands.ToString(CultureInfo.InvariantCulture)
+                + ",\n  \"stream_bytes\": " + decoder.StreamBytes.ToString(CultureInfo.InvariantCulture)
+                + ",\n  \"fixup_table_entries\": " + decoder.FixupEntries.ToString(CultureInfo.InvariantCulture)
                 + ",\n  \"machine\": " + elf.Machine.ToString(CultureInfo.InvariantCulture)
                 + ",\n  \"elf_sha256\": \"" + digest + "\"\n}\n";
             WriteChanged(ReceiptOutput, Encoding.UTF8.GetBytes(receipt));
         }
-        Log.LogMessage(MessageImportance.High, "Startup pack: {0} bytes, {1} pointer sites, {2} commands, SHA256 {3}.",
-            bytes, PointerSites, StreamCommands, digest);
+        Log.LogMessage(MessageImportance.High, "Startup pack: {0} hydrated bytes, {1} pointer sites, {2} commands in {3} stream bytes, {4} fixup entries, SHA256 {5}.",
+            bytes, PointerSites, StreamCommands, decoder.StreamBytes, decoder.FixupEntries, digest);
     }
 
-    // The pinned .NET 10 producer owns this stream; the runtime only rebases marked words.
-    // https://github.com/dotnet/runtime/blob/v10.0.14/src/coreclr/tools/Common/Internal/Runtime/DehydratedData.cs
+    // The .NET 11 producer reports the entire symbol in ReadyToRun and puts the command end in the symbol header.
+    // https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/DependencyAnalysis/DehydratedDataNode.cs
     private sealed class Decoder
     {
         private readonly Elf elf;
-        private readonly Range stream;
+        private readonly Range data;
         private readonly ulong destination;
+        private readonly int streamEnd;
         private int current;
         private int written;
         public readonly byte[] Image;
         public readonly byte[] Bitmap;
+        public readonly int StreamBytes;
+        public readonly int FixupEntries;
         public long PointerSites;
         public long Commands;
 
-        public Decoder(Elf elf, Range stream, ulong destination, int bytes, int words)
+        public Decoder(Elf elf, Range data, ulong destination, int bytes, int words)
         {
             this.elf = elf;
-            this.stream = stream;
+            this.data = data;
             this.destination = destination;
+            StreamBytes = elf.I32(data.Offset + 4);
+            Require(StreamBytes >= HydrationHeaderBytes && StreamBytes <= data.Length,
+                ".NET 11 hydration stream length is outside its ReadyToRun symbol.");
+            int tableBytes = data.Length - StreamBytes;
+            Require(tableBytes % 4 == 0, ".NET 11 hydration fixup table is not composed of 32-bit entries.");
+            FixupEntries = tableBytes / 4;
+            streamEnd = checked(data.Offset + StreamBytes);
+            current = checked(data.Offset + HydrationHeaderBytes);
             Image = new byte[bytes];
             Bitmap = new byte[checked(words * 8)];
-            Require(stream.Length >= 4, "Hydration stream has no destination pointer.");
-            current = stream.Offset + 4;
         }
 
         public void Run()
         {
-            while (current < stream.End)
+            while (current < streamEnd)
                 Command();
-            Require(current == stream.End && written == Image.Length,
+            Require(current == streamEnd && written == Image.Length,
                 "Hydration command stream does not exactly fill its declared anonymous destination.");
         }
 
@@ -209,14 +221,16 @@ public sealed class StartupPackTask : Task
             Output(checked(width * copies));
             if (code <= 3)
             {
-                ulong address = checked(stream.Address + (ulong)stream.Length + (ulong)payload * 4);
-                Relocate(code, address, elf.Virtual(address, 4));
+                Require(payload < FixupEntries, "Hydration relocation index is outside the .NET 11 fixup table.");
+                int offset = checked(streamEnd + payload * 4);
+                ulong address = checked(data.Address + (ulong)(offset - data.Offset));
+                Relocate(code, address, offset);
                 return;
             }
             Input(checked(copies * 4));
             for (int i = 0; i < copies; ++i)
             {
-                ulong address = checked(stream.Address + (ulong)(current - stream.Offset));
+                ulong address = checked(data.Address + (ulong)(current - data.Offset));
                 Relocate(code, address, current);
                 current += 4;
             }
@@ -246,7 +260,7 @@ public sealed class StartupPackTask : Task
 
         private void Input(int count)
         {
-            Require(count >= 0 && count <= stream.End - current, "Hydration operand extends beyond its command stream.");
+            Require(count >= 0 && count <= streamEnd - current, "Hydration operand extends beyond its command stream.");
         }
 
         private void Output(int count)
@@ -337,7 +351,7 @@ public sealed class StartupPackTask : Task
             return U64(Virtual(address, 8));
         }
 
-        public Range HydrationStream()
+        public Range HydrationData()
         {
             Section modules = Find("__modules");
             Require(modules.Size % 8 == 0, "ELF module pointer table is not word-sized.");
@@ -354,7 +368,7 @@ public sealed class StartupPackTask : Task
             Require(U32(at) == 0x00525452, "Native AOT ReadyToRun header signature is invalid.");
             int count = U16(at + 12);
             int stride = Bytes[at + 14];
-            Require(stride >= 24, "ReadyToRun section row is smaller than the ELF64 pointer row.");
+            Require(stride == 16 && Bytes[at + 15] == 1, "Expected the .NET 11 ReadyToRun ELF64 sized section row.");
             Virtual(header, checked(16 + count * stride));
             Range? found = null;
             for (int i = 0; i < count; ++i)
@@ -362,11 +376,10 @@ public sealed class StartupPackTask : Task
                 ulong address = checked(header + 16 + (ulong)(i * stride));
                 int row = Virtual(address, stride);
                 if (U32(row) != 207) continue;
-                Require(found == null && U32(row + 4) == 1, "ReadyToRun hydration row is duplicate or has no end pointer.");
+                Require(found == null, "ReadyToRun hydration row is duplicated.");
+                int length = Index(U32(row + 4));
+                Require(length >= HydrationHeaderBytes, "ReadyToRun hydration symbol has no .NET 11 stream header.");
                 ulong begin = Pointer(address + 8);
-                ulong end = Pointer(address + 16);
-                Require(end >= begin, "ReadyToRun hydration range is reversed.");
-                int length = Index(end - begin);
                 found = new Range(begin, Virtual(begin, length), length);
             }
             Require(found != null, "Native AOT hydration section is missing.");
@@ -428,7 +441,6 @@ public sealed class StartupPackTask : Task
     {
         public readonly ulong Address;
         public readonly int Offset, Length;
-        public int End { get { return checked(Offset + Length); } }
         public Range(ulong address, int offset, int length) { Address = address; Offset = offset; Length = length; }
     }
 

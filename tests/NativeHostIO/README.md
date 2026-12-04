@@ -7,7 +7,7 @@ the retired `Value` hierarchy or use compiler/runtime mocks.
 ```sh
 dotnet run --project tests/NativeHostIO -c Release
 python3 tests/NativeHostIO/remote_journey.py \
-  --binary tests/NativeHostIO/bin/Release/net10.0/Msync.NativeHostIO.Tests.dll
+  --binary tests/NativeHostIO/bin/Release/net11.0/Msync.NativeHostIO.Tests.dll
 ```
 
 Local checks cover binary and Unicode text, append/replacement, complete tree

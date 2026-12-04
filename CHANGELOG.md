@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.8
+
+- Build the self-contained Linux and Windows Native AOT packages with .NET 11.
+  The msync language and HIR 4 / HPIR 8 artifact formats stay the same.
+
+See the [release notes](docs/releases/0.9.8.md).
+
 ## 0.9.7
 
 - Bundle LLVM 22.1.8 ORC for explicit guest JIT execution, with parallel

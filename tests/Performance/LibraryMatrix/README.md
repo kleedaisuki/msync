@@ -31,7 +31,7 @@ The no-lookup control changes only the AND implementation: test/subtract
 powers of two from most to least significant bit. XOR is `a+b-2*and(a,b)` in
 both variants. This removes the bit lookup table, not the SHA schedule vector.
 
-Run with Python 3, .NET 10 SDK, GCC and a JDK:
+Run with Python 3, the .NET SDK pinned in `global.json`, GCC and a JDK:
 
 ```sh
 python3 tests/Performance/LibraryMatrix/run.py --msync /absolute/path/to/msync

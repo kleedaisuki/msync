@@ -32,14 +32,14 @@ Windows WSL feature. Local copies do not need either transport.
 No OS feature, SSH server, account, runtime redistributable or administrator
 component is installed automatically.
 
-The supplied executable uses .NET 10 Native AOT and needs no installed .NET
+The supplied executable uses .NET 11 Native AOT and needs no installed .NET
 runtime or ICU package. The complete native SQLite and pinned LLVM ORC payload ships in bin.
 manifest.sha256 lists SHA-256 hashes of all other portable payload files;
 SHA256SUMS on the official GitHub Release covers the downloaded ZIP and installer.
 These hashes detect corruption,
 not publisher identity: an unsigned installer may trigger Windows SmartScreen.
 
-Building packages (not using them) requires a Git checkout, the .NET 10 SDK,
+Building packages (not using them) requires a Git checkout, the .NET 11 SDK,
 Visual Studio's native C++ toolchain and Windows SDK, and Python 3. Inno Setup 6
 is needed to build the installer; it is not needed for the portable ZIP.
 Complete project sources are available at https://github.com/kleedaisuki/msync;

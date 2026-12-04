@@ -194,7 +194,7 @@ def main() -> None:
     parser.add_argument("--binary", type=Path)
     arguments: argparse.Namespace = parser.parse_args()
     binary: list[str] = [str(arguments.binary.resolve())] if arguments.binary else [
-        "dotnet", str(ROOT / "src/Msync.Cli/bin/Release/net10.0/msync.dll")
+        "dotnet", str(ROOT / "src/Msync.Cli/bin/Release/net11.0/msync.dll")
     ]
     temporary: Path = ROOT / ".temp"
     temporary.mkdir(exist_ok=True)

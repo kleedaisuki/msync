@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../../src/Msync.Optimization/Msync.Optimization.csproj" />
     <Compile Include="../../../../src/Msync.Runtime/Execution/Tiering/Workers/NativeWorker.X64.cs" />

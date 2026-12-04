@@ -129,7 +129,7 @@ def main() -> None:
         execute(format_command(csharp))
     binary: Path = (
         ROOT
-        / "src/Msync.Cli/bin/Debug/net10.0"
+        / "src/Msync.Cli/bin/Debug/net11.0"
         / ("msync.exe" if sys.platform == "win32" else "msync")
     )
     entries: dict[str, Task] = catalog()
