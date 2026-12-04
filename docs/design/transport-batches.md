@@ -178,6 +178,9 @@ The shell protocol's command/query and all three data directions are exercised
 by a cheap local pipe probe before the real OpenSSH journey; that probe is not
 evidence of authentication or native connection reuse.
 
+The [.NET 11 timestamp adapter](io-metadata-v080.md#net-11-pax-download-precision)
+preserves the original PAX `mtime` through that same archive reader and framing.
+
 ## Focused verification
 
 `tests/Msync.Transfer.Tests/BatchChecks.cs` covers actual local and selected

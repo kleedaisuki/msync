@@ -88,7 +88,7 @@ public static partial class NativeHostIO
                     break;
                 case TarEntryType.SymbolicLink:
                     queue?.Finish();
-                    NativeTransferProtocol.NativeCreateArchiveLink(installed, entry.LinkName, entry);
+                    NativeTransferProtocol.NativeCreateArchiveLink(installed, entry.LinkName, entry, context.Timeline);
                     break;
                 case TarEntryType.HardLink:
                     queue?.Finish();
@@ -107,7 +107,7 @@ public static partial class NativeHostIO
         private Task WriteFileAsync(TarEntry entry, string installed, CancellationToken token)
         {
             Stream input = entry.DataStream ?? Stream.Null;
-            void Metadata(string stage) => NativeTransferProtocol.NativeApplyArchiveMetadata(entry, stage);
+            void Metadata(string stage) => NativeTransferProtocol.NativeApplyArchiveMetadata(entry, stage, context.Timeline);
             if (queue is not null && directories.Count != 0 && entry.Length <= TransferFiles.PublicationQueue.MaximumFileBytes)
                 return TransferFiles.QueueArchiveFileAsync(queue, input, installed, Metadata, context.BufferSize, entry.Length, token);
             queue?.Finish();
@@ -119,7 +119,7 @@ public static partial class NativeHostIO
         {
             queue?.Finish();
             for (int index = directories.Count - 1; index >= 0; index--)
-                NativeTransferProtocol.NativeApplyArchiveMetadata(directories[index].Entry, directories[index].Path);
+                NativeTransferProtocol.NativeApplyArchiveMetadata(directories[index].Entry, directories[index].Path, context.Timeline);
         }
     }
 }

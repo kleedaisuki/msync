@@ -43,12 +43,23 @@ initial discriminating probe.
 
 Each uploaded node gets its own timestamp header. Downloads and selector
 archives explicitly request native `tar --format=pax`; the previous default GNU
-header retained only whole seconds. The BCL reader keeps the original PAX mtime
-string, which is parsed as a decimal seconds/nanoseconds pair, not floating point
-or a potentially overflowing total-nanoseconds integer. Negative fractions use
-floor semantics, e.g. `-0.123456789` is seconds `-1`, nanoseconds `876543211`.
-All of these metadata and data bytes remain on the transfer's one selected SSH
-channel.
+header retained only whole seconds. The installer parses the original PAX mtime
+as decimal seconds and nanoseconds. Negative fractions use floor semantics:
+`-0.123456789` is seconds `-1`, nanoseconds `876543211`. Metadata and data share
+the transfer's one selected SSH channel.
+
+In .NET 11, [`PaxTarEntry.ExtendedAttributes`](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Formats.Tar/src/System/Formats/Tar/PaxTarEntry.cs#L129)
+populates the public dictionary from the standard fields.
+[`TarHeader`](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Formats.Tar/src/System/Formats/Tar/TarHeader.cs#L237-L258)
+therefore overwrites raw `mtime` with the 100ns `DateTimeOffset` representation.
+The 0.9.8 SSH fixture preserved the remote upload at `1700000000.123456789` and
+rounded its downloaded copy to `1700000000.1234567`. The download installer now
+uses the original dictionary already parsed by `TarReader`, via cached access
+to the pinned .NET 11 tar header and an AOT-resolved accessor. This keeps the
+existing streaming reader and transfer protocol. The `transport.archive.apply_metadata`
+span records the member, destination, selected timestamp source and exact
+timestamp. An invalid PAX mtime reports the member and supplied value as a
+transfer failure before publication.
 
 Remote directory installation captures its source timestamp **before** moving
 children: reading the source directory time afterward observes the installer's
@@ -69,11 +80,13 @@ execution. It checks regular files, directories, relative and dangling symlink
 entries, executable mode, negative Unix times, unchanged source data/metadata,
 and an unrelated source hard link. The `--ssh` extension uses real loopback
 OpenSSH: three uploads and three downloads each have exactly one native client,
-authentication and server exec session; compilation/binding have none. It checks
-filesystem `st_mtime_ns`, not the already-rounded .NET property. The latest
-accepted managed CLI result is retained under
-`.temp/nanosecond-ssh/s-8qnajboz/nanosecond-result.json`; the maintained fixture is
-the reproducible procedure, not a dependency on that disposable directory.
+authentication and server exec session; compilation/binding perform local work.
+It checks filesystem `st_mtime_ns` and the matching decimal PAX timestamps in
+SQLite. A fixture-owned OpenSSH forced command also serves an archive with a
+malformed PAX timestamp. The journey checks E0300 at the source transfer with
+its excerpt, the failed metadata span and complete export, absence of the
+failed entry and temporary stage, then exact recovery over an ordinary SSH
+download.
 
 The directory journey uses representable 100ns timestamps and is portable to the
 actual Windows runner, where it discriminates the directory-handle API repair.

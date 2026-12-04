@@ -8,13 +8,13 @@
       "msync.optimization": {
         "type": "Project",
         "dependencies": {
-          "Msync.Core": "[0.9.8, )"
+          "Msync.Core": "[0.9.9, )"
         }
       },
       "msync.runtime": {
         "type": "Project",
         "dependencies": {
-          "Msync.Core": "[0.9.8, )"
+          "Msync.Core": "[0.9.9, )"
         }
       }
     }

@@ -177,6 +177,15 @@ jobs:
           )
           for test in tests:
               subprocess.run([sys.executable, f'tests/IO/{test}.py', str(binary)], check=True)
+      - name: Verify nanosecond metadata through packaged local and SSH transfers
+        if: runner.os == 'Linux'
+        env:
+          PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+          PACKAGE_NAME: ${{ matrix.name }}
+        run: >-
+          python tests/IO/nanosecond_metadata.py
+          "artifacts/package/msync-$PACKAGE_VERSION-$PACKAGE_NAME/bin/msync"
+          --ssh --output .temp/platform-results/language-upgrade/nanosecond-metadata.json
       - name: Exercise compiler, layout, contextual I/O and product boundaries
         shell: python
         env:

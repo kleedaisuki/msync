@@ -6,11 +6,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 from collections.abc import Sequence
+from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,6 +76,130 @@ def verify(tree: Path, expected: dict[str, int]) -> dict[str, int]:
     return observed
 
 
+def archive_trace(
+    database: Path, outcome: str
+) -> list[tuple[str, str, str, str | None]]:
+    with sqlite3.connect(database) as connection:
+        sessions = connection.execute(
+            "SELECT status, exporter_error FROM sessions"
+        ).fetchall()
+        runs = connection.execute(
+            "SELECT status FROM spans WHERE name = 'run'"
+        ).fetchall()
+        rows: list[tuple[str, str, str, str | None]] = connection.execute(
+            """SELECT s.status, member.value, source.value, mtime.value
+               FROM spans s
+               JOIN attributes member ON member.record_id = s.id AND member.key = 'archive.member'
+               JOIN attributes source ON source.record_id = s.id AND source.key = 'archive.mtime.source'
+               LEFT JOIN attributes mtime ON mtime.record_id = s.id AND mtime.key = 'archive.mtime'
+               WHERE s.name = 'transport.archive.apply_metadata'"""
+        ).fetchall()
+    assert sessions == [("complete", None)] and runs == [(outcome,)], (sessions, runs)
+    return rows
+
+
+def verify_archive_trace(database: Path, expected: dict[str, int]) -> None:
+    rows = archive_trace(database, "ok")
+    observed: dict[str, Decimal] = {}
+    for status, member, source, mtime in rows:
+        assert status == "ok" and source == "pax" and mtime is not None, rows
+        name = member.removeprefix("./").rstrip("/")
+        relative = "" if name == "source-tree" else name.removeprefix("source-tree/")
+        observed[relative] = Decimal(mtime).scaleb(9)
+    assert len(rows) == len(observed) and observed == expected, rows
+
+
+def ssh_run(
+    binary: Path,
+    root: Path,
+    environment: dict[str, str],
+    script: str,
+    trace: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    arguments = [str(binary), "--no-config", "--color", "never"]
+    if trace is not None:
+        arguments += ["--telemetry-db", str(trace), "--telemetry-level", "diagnostics"]
+    return subprocess.run(
+        [*arguments, "run", script],
+        cwd=root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+
+
+def verify_archive_recovery(
+    binary: Path,
+    root: Path,
+    fixture_root: Path,
+    environment: dict[str, str],
+    expected: dict[str, int],
+) -> None:
+    malformed = root / "invalid-mtime.tar"
+    subprocess.run(
+        [
+            "tar",
+            "--format=pax",
+            "--sort=name",
+            "--pax-option=mtime:=not-a-time",
+            "-cf",
+            str(malformed),
+            "./source-tree",
+        ],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+    database = root / "invalid-mtime.sqlite"
+    script = "invalid-mtime.msync"
+    (root / script).write_text(
+        'let remote = ssh://Perf_Fixture;\n(remote @ "/invalid-archive") -> ./download/;\n',
+        encoding="utf-8",
+    )
+    authorized = fixture_root / "authorized_keys"
+    key = authorized.read_text(encoding="utf-8")
+    forced = f"/bin/cat -- {shlex.quote(str(malformed))}"
+    escaped = forced.replace("\\", "\\\\").replace('"', '\\"')
+    authorized.write_text(f'command="{escaped}" {key}', encoding="utf-8")
+    try:
+        result = ssh_run(binary, root, environment, script, database)
+    finally:
+        authorized.write_text(key, encoding="utf-8")
+    assert result.returncode == 1, result
+    assert all(
+        fragment in result.stderr
+        for fragment in (
+            "error[E0300]",
+            "invalid-mtime.msync:2:",
+            "-> ./download/",
+            "not-a-time",
+        )
+    ), result.stderr
+    rows = archive_trace(database, "error")
+    assert [
+        (status, member.removeprefix("./"), source)
+        for status, member, source, _ in rows
+    ] == [("error", "source-tree/dangling", "pax")], rows
+    with sqlite3.connect(database) as connection:
+        causes = connection.execute(
+            """SELECT e.message FROM error_causes e JOIN spans s ON s.id = e.record_id
+               WHERE s.name = 'transport.archive.apply_metadata'"""
+        ).fetchall()
+    assert any("not-a-time" in message for (message,) in causes), causes
+    destination = root / "download"
+    assert not (destination / "source-tree/dangling").exists(follow_symlinks=False)
+    assert not list(destination.rglob(".msync-*"))
+
+    recovery = root / "recovered-mtime.sqlite"
+    ssh_run(binary, root, environment, "upload.msync").check_returncode()
+    ssh_run(binary, root, environment, "download.msync", recovery).check_returncode()
+    verify(destination / "source-tree", expected)
+    verify_archive_trace(recovery, expected)
+
+
 def run(binary: Path, root: Path) -> dict[str, dict[str, int]]:
     expected = prepare(root)
     (root / "copy.msync").write_text("./source-tree -> ./output/;\n", encoding="utf-8")
@@ -126,15 +253,12 @@ def run_ssh(binary: Path) -> dict[str, dict[str, int]]:
                 ("download", root / "download" / "source-tree"),
             ):
                 before = len(lines(fixture.calls))
-                result = subprocess.run(
-                    [str(binary), "--no-config", "run", f"{name}.{stage}"],
-                    cwd=root,
-                    env=environment,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    check=False,
+                trace = (
+                    root / "download.sqlite"
+                    if name == "download" and stage == "msync"
+                    else None
                 )
+                result = ssh_run(binary, root, environment, f"{name}.{stage}", trace)
                 if result.returncode != 0:
                     raise RuntimeError(
                         f"SSH {name}.{stage}: {result.returncode}\n{result.stdout}\n{result.stderr}"
@@ -144,6 +268,8 @@ def run_ssh(binary: Path) -> dict[str, dict[str, int]]:
                         f"{name}.{stage} did not use exactly one native SSH client"
                     )
                 results[f"{name}-{stage}"] = verify(target, expected)
+                if trace is not None:
+                    verify_archive_trace(trace, expected)
             shutil.rmtree(root / "download")
             shutil.rmtree(remote)
         log: list[str] = lines(fixture.log)[before_log:]
@@ -154,6 +280,7 @@ def run_ssh(binary: Path) -> dict[str, dict[str, int]]:
             raise AssertionError(
                 "SSH client count disagreed with actual authentication/session count"
             )
+        verify_archive_recovery(binary, root, fixture.root, environment, expected)
         (fixture.root / "nanosecond-result.json").write_text(
             json.dumps(results, indent=2) + "\n", encoding="utf-8"
         )
@@ -168,7 +295,7 @@ def main() -> None:
     parser.add_argument(
         "--ssh",
         action="store_true",
-        help="Also check upload/download through six real native SSH sessions",
+        help="Also check real SSH upload/download, timestamp telemetry and recovery",
     )
     args = parser.parse_args()
     if os.name != "posix":

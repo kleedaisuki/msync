@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.9
+
+- Restore full nanosecond modification times on Linux SSH downloads with .NET 11.
+  Verify real local and SSH transfers on the packaged release binary.
+
+See the [release notes](docs/releases/0.9.9.md).
+
 ## 0.9.8
 
 - Build the self-contained Linux and Windows Native AOT packages with .NET 11.

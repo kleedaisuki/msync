@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Formats.Tar;
 using System.Globalization;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Msync.Core;
@@ -60,7 +62,7 @@ internal static class NativeTransferProtocol
             TarEntryType type = link ? TarEntryType.SymbolicLink : directory ? TarEntryType.Directory : TarEntryType.RegularFile;
             activity?.SetAttribute("archive.kind", type.ToString());
             await WriteArchiveTimestampAsync(writer, metadata.Modified, timestamps, cancellationToken, timeline, activity);
-            // .NET 10 rewrites local PAX mtime through 100ns DateTimeOffset. A standard
+            // The BCL rewrites local PAX mtime through 100ns DateTimeOffset. A standard
             // global PAX timestamp plus a GNU member retains the native decimal value.
             GnuTarEntry entry = new(type, name) { ModificationTime = DateTimeOffset.UnixEpoch };
             if (!OperatingSystem.IsWindows() && !link) entry.Mode = metadata.Mode;
@@ -99,15 +101,48 @@ internal static class NativeTransferProtocol
         catch (Exception error) { activity?.Fail(error); throw; }
     }
 
-    private static void ApplyArchiveMetadata(TarEntry entry, string target)
+    private static void ApplyArchiveMetadata(TarEntry entry, string target, RuntimeTimeline? timeline)
     {
-        NativeTimestamp timestamp = entry is PaxTarEntry pax && pax.ExtendedAttributes.TryGetValue("mtime", out string? raw)
-            ? NativeTimestamp.FromPax(raw) : NativeTimestamp.FromDateTime(entry.ModificationTime.UtcDateTime);
-        timestamp.Apply(target, entry.EntryType == TarEntryType.Directory, entry.EntryType == TarEntryType.SymbolicLink);
-        if (!OperatingSystem.IsWindows() && entry.EntryType != TarEntryType.SymbolicLink) File.SetUnixFileMode(target, entry.Mode);
+        using var activity = timeline?.Begin("transport.archive.apply_metadata");
+        activity?.SetAttribute("archive.member", entry.Name);
+        activity?.SetAttribute("archive.kind", entry.EntryType.ToString());
+        activity?.SetAttribute("dest.path", target);
+        try
+        {
+            string? raw = entry is PaxTarEntry ? PaxWireAttributes.ModificationTime(entry) : null;
+            activity?.SetAttribute("archive.mtime.source", raw is null ? "header" : "pax");
+            NativeTimestamp timestamp = raw is null ? NativeTimestamp.FromDateTime(entry.ModificationTime.UtcDateTime) : ReadPaxTimestamp(entry, raw);
+            if (activity is not null) activity.SetAttribute("archive.mtime", timestamp.Pax);
+            timestamp.Apply(target, entry.EntryType == TarEntryType.Directory, entry.EntryType == TarEntryType.SymbolicLink);
+            if (!OperatingSystem.IsWindows() && entry.EntryType != TarEntryType.SymbolicLink) File.SetUnixFileMode(target, entry.Mode);
+        }
+        catch (Exception error) { activity?.Fail(error); throw; }
     }
 
-    private static void CreateArchiveLink(string target, string linkName, TarEntry entry)
+    private static NativeTimestamp ReadPaxTimestamp(TarEntry entry, string raw)
+    {
+        try { return NativeTimestamp.FromPax(raw); }
+        catch (Exception error) when (error is FormatException or OverflowException)
+        {
+            throw new IOException($"Archive member '{entry.Name}' has invalid PAX mtime '{raw}'.", error);
+        }
+    }
+
+    private static class PaxWireAttributes
+    {
+        // The .NET 11 public getter replaces wire mtime with a 100 ns DateTimeOffset round trip.
+        // Read the same header and dictionary that TarReader already parsed.
+        private static readonly FieldInfo Header = typeof(TarEntry).GetField("_header", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new MissingFieldException(typeof(TarEntry).FullName, "_header");
+
+        internal static string? ModificationTime(TarEntry entry) => Attributes(Header.GetValue(entry)!).GetValueOrDefault("mtime");
+
+        [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ExtendedAttributes")]
+        private static extern Dictionary<string, string> Attributes(
+            [UnsafeAccessorType("System.Formats.Tar.TarHeader, System.Formats.Tar")] object header);
+    }
+
+    private static void CreateArchiveLink(string target, string linkName, TarEntry entry, RuntimeTimeline? timeline)
     {
         string parent = Path.GetDirectoryName(target) ?? ".";
         Directory.CreateDirectory(parent);
@@ -115,7 +150,7 @@ internal static class NativeTransferProtocol
         try
         {
             File.CreateSymbolicLink(stage, linkName);
-            ApplyArchiveMetadata(entry, stage);
+            ApplyArchiveMetadata(entry, stage, timeline);
             File.Move(stage, target, overwrite: true);
         }
         finally { File.Delete(stage); }
@@ -536,8 +571,8 @@ internal static class NativeTransferProtocol
         ArchiveTimestamps? timestamps = null) =>
         WriteArchiveNodeAsync(writer, source, name, token, timestamps ?? new(), kind, timeline);
     internal static void NativeRestoreArchiveNames(TarEntry entry) => RestoreArchiveNames(entry);
-    internal static void NativeApplyArchiveMetadata(TarEntry entry, string destination) => ApplyArchiveMetadata(entry, destination);
-    internal static void NativeCreateArchiveLink(string destination, string link, TarEntry entry) => CreateArchiveLink(destination, link, entry);
+    internal static void NativeApplyArchiveMetadata(TarEntry entry, string destination, RuntimeTimeline? timeline) => ApplyArchiveMetadata(entry, destination, timeline);
+    internal static void NativeCreateArchiveLink(string destination, string link, TarEntry entry, RuntimeTimeline? timeline) => CreateArchiveLink(destination, link, entry, timeline);
     internal static Task NativeAcknowledgeArchiveAsync(Process process, CancellationToken token) => AcknowledgeArchiveAsync(process, token);
     internal static Task NativePumpArchiveAsync(Process producer, Stream destination, bool receipt,
         int bufferSize, CancellationToken token) => PumpArchiveAsync(producer, destination, receipt, bufferSize, token);

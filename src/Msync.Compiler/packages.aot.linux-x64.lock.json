@@ -20,13 +20,13 @@
       "msync.hir": {
         "type": "Project",
         "dependencies": {
-          "Msync.Core": "[0.9.8, )"
+          "Msync.Core": "[0.9.9, )"
         }
       },
       "msync.optimization": {
         "type": "Project",
         "dependencies": {
-          "Msync.Core": "[0.9.8, )"
+          "Msync.Core": "[0.9.9, )"
         }
       }
     },
