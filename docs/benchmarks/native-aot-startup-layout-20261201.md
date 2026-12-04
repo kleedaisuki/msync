@@ -373,3 +373,49 @@ requires at most GLIBC_2.34. With the established release LLVM sidecar it
 passes actual overlapping B+ code generation (two allotted CPUs), link-only
 warm cache, exact E0300 and valid retry. This is a local Jammy relink gate,
 not a new release archive.
+
+### .NET 11 producer upgrade (2026-12-04)
+
+The pinned .NET 11 ILCompiler's [ReadyToRun writer](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/DependencyAnalysis/ReadyToRunHeaderNode.cs)
+emits a 16-byte ELF64 row containing the section ID, symbol size and start
+pointer. Its [dehydration writer](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/tools/aot/ILCompiler.Compiler/Compiler/DependencyAnalysis/DehydratedDataNode.cs)
+puts the command-stream length immediately after the destination displacement.
+The relocation lookup table starts at that length, within the sized symbol.
+The build task checks both bounds before packing. It records stream bytes and
+lookup entries in the build receipt, and keeps the existing MSSTART1 ELF
+reservation, pre-managed materialization code and startup telemetry.
+
+The staged 0.9.8 x64 executable `8766f444645b…` contains 6,814,240 hydrated
+bytes, 392,030 absolute pointer sites, 818,925 commands, 3,531,171 bytes through
+the end of the command stream, and 18,821 lookup entries. The
+[startup journey](../../tests/Msync.EndToEnd/startup_pack_journey.py) checks
+idempotent repacking, the executable paths and exact causes of
+`MSYNCSTARTUP002` for malformed stream length and relocation index, a missing
+marker's `MSYNCSTARTUP003`, and byte-exact Unicode success and E0203 failure
+with matching telemetry counts and outcomes.
+
+The latency control is the exact 0.9.7 source `38c93d59`, rebuilt with SDK
+10.0.403/runtime 10.0.14 (`a988be86627c…`), versus 0.9.8 built with SDK
+11.0.100/runtime 11.0.0 (`d82f568a68bc…`). Each is a locked Release Native
+AOT publish with Clang 22.1.8 and BFD 2.44 on the same Debian 13 host. Each
+sample starts a fresh process pinned to CPU 15. The driver balances all six
+orders of the control, identical control (A/A), and candidate within each
+cohort. It verifies the complete exit code, stdout and stderr. The source
+prints `runtime upgrade 𐐀`; the two artifact fixtures are the 0.9.7
+relocatable and bound images of that same source.
+
+| Route | Blocks | A/A CPU / wall | 0.9.8 CPU / wall |
+| --- | ---: | ---: | ---: |
+| Short source check | 54 | +0.95% / +0.99% | +4.42% / +4.66% |
+| Relocatable check | 54 | +0.20% / +0.39% | −0.92% / −1.97% |
+| Bound check | 54 | +1.45% / +2.20% | −1.72% / −2.79% |
+
+These are median paired differences with telemetry off. In a separate
+30-block source-check cohort, the actual fused materialization event is
+−6.91% versus A/A −8.65%, so phase timing is within this control's spread.
+Deterministic materialization work drops 5.50% in image bytes, 5.56% in
+absolute pointer sites and 8.07% in producer commands. The measured
+short-source slowdown belongs to the whole command across the SDK upgrade;
+the packed startup phase has a separate observation and unchanged runtime
+code. Receipts, raw samples and the typed driver are in
+`artifacts/benchmarks/dotnet11-startup-20261204/`.
