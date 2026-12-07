@@ -26,6 +26,22 @@ const string swap = """
     swap_steps(1, 2, 3)
     """;
 
+const string overlappingNumber = """
+    fn carry(count: Number, seed: Number) -> Number {
+        let i = 0;
+        let value = seed;
+        let check = 0;
+        loop {
+            if i >= count { break value * 1000 + check; };
+            let old = value;
+            value = (value + i) % 97;
+            check = (check + value * 3 + old * 7) % 997;
+            i = i + 1;
+        }
+    };
+    carry(3001, 1)
+    """;
+
 const string mutation = """
     let s = object { n: 5 };
     let q = s;
@@ -184,6 +200,11 @@ if (args is ["rootmaps-test"])
         Run("vector-membership-and-gc", vectorGc, 27, level, collects: true);
         Run("escaping-closure-gc", escapingClosure, 20047, level, collects: true);
     }
+    var observations = Run("overlapping-number", overlappingNumber, 22341, 2);
+    if (!observations.Any(item => item.Name == "compiler.hpir.select.number_phi_slots"
+        && item.Metrics?.GetValueOrDefault("interference_rejections") > 0
+        && item.Metrics.GetValueOrDefault("noninterfering_merges") > 0))
+        throw new Exception("Overlapping recurrence must retain the old value while coalescing independent PHI moves.");
     Console.WriteLine("PASS HPIR PHI transfers, borrowed object aliases and escaping closures across actual collections");
     return;
 }
@@ -234,7 +255,7 @@ HpirScalarCastChecks.Run();
 HpirTextObservationChecks.Run();
 Console.WriteLine("PASS HPIR source → optimized LLVM → physical image → guest VM, O0–O3");
 
-static void Run(string name, string source, double expected, int level, bool collects = false)
+static List<CompilationObservation> Run(string name, string source, double expected, int level, bool collects = false)
 {
     var observations = new List<CompilationObservation>();
     var trace = new CompilationTrace(observations.Add, includeOptimizerPasses: true);
@@ -264,4 +285,5 @@ static void Run(string name, string source, double expected, int level, bool col
         && item.Attributes?.ContainsKey("function.name") == true
         && item.Metrics?.ContainsKey("frame.bytes") == true))
         throw new Exception($"{name} O{level}: missing producer attribution");
+    return observations;
 }

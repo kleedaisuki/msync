@@ -12,6 +12,7 @@ public static partial class LlvmHpirLowerer
 
         private void PrepareTemporaries(CompilationTrace? trace)
         {
+            PreparePhiStorage(trace);
             var selected = new List<(LlvmInstruction Value, HpirWidth Width, int Color)>();
             var index = new Dictionary<LlvmInstruction, int>();
             int[] peaks = new int[9];
