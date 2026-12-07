@@ -22,6 +22,7 @@ three distributions. Local is the default; SSH upload/download are explicit.
 
 ```sh
 python3 tests/Performance/summarize.py .temp/benchmarks/comparison \
+  --target-speedup 20 \
   --json .temp/benchmarks/comparison/summary.json \
   --markdown .temp/benchmarks/comparison/summary.md
 ```
@@ -35,6 +36,10 @@ Optional application controls remain separate, incomplete coverage is exposed,
 and no unlike latencies are pooled into a universal score. CPU cells are
 included when receipts supply per-sample CPU times. Separate experiments with
 overlapping cells require separate reports, rather than silently merging runs.
+The optional target is a baseline/current ratio per completed cell (median
+of individual ratios for paired runs). Each table separates the count meeting
+the target from the count measured. A one-image snapshot provides no speedup
+ratio; a missing group contributes no evidence toward whole-product coverage.
 
 ## Focused diagnostics
 

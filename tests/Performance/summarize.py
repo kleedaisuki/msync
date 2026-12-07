@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 from collections import Counter
 from dataclasses import dataclass, field
@@ -36,6 +37,7 @@ class Cell:
         baseline = medians.get("baseline")
         current = medians.get("current")
         change: float | None = None
+        speedup: float | None = None
         method = "single-image snapshot"
         if baseline is not None and current is not None and baseline > 0:
             before, after = self.samples["baseline"], self.samples["current"]
@@ -48,9 +50,15 @@ class Cell:
                     (b / a - 1) * 100 for a, b in zip(before, after, strict=True)
                 )
                 method = "median paired percent change"
+                if all(value > 0 for value in after):
+                    speedup = statistics.median(
+                        a / b for a, b in zip(before, after, strict=True)
+                    )
             else:
                 change = (current / baseline - 1) * 100
                 method = "ratio of p50s (unpaired)"
+                if current > 0:
+                    speedup = baseline / current
         return {
             "group": self.group,
             "scope": self.scope,
@@ -62,6 +70,7 @@ class Cell:
                 name: len(values) for name, values in self.samples.items()
             },
             "change_percent": change,
+            "speedup": speedup,
             "change_method": method,
             "receipts": self.receipts,
         }
@@ -258,7 +267,11 @@ class Reporter:
             self.add("session", scope, image, values, path)
 
 
-def report(inputs: list[Path]) -> dict[str, Any]:
+def report(inputs: list[Path], target_speedup: float | None = None) -> dict[str, Any]:
+    if target_speedup is not None and (
+        not math.isfinite(target_speedup) or target_speedup <= 0
+    ):
+        raise ValueError("Target speedup must be a positive finite ratio")
     reporter = Reporter()
     for path in inputs:
         reporter.load(path)
@@ -292,6 +305,17 @@ def report(inputs: list[Path]) -> dict[str, Any]:
                 else None,
             }
         )
+        if target_speedup is not None:
+            ratios = [
+                cell["speedup"]
+                for cell in scoped
+                if cell["status"] == "complete" and cell["speedup"] is not None
+            ]
+            ranges[-1].update(
+                target_speedup=target_speedup,
+                measured_ratios=len(ratios),
+                target_met_cells=sum(ratio >= target_speedup for ratio in ratios),
+            )
     return {
         "schema": 1,
         "measurement": "Telemetry-off invocation/request latency from existing checked receipts; negative change is faster. Unlike cases, distributions, routes, transports and session ages remain separate. No universal pooled score.",
@@ -313,8 +337,24 @@ def markdown(data: dict[str, Any]) -> str:
         "",
         data["oracle_status"],
         "",
-        "| Group | Cell | Metric | Baseline p50 | Current p50 | Change | Basis | Status |",
-        "| --- | --- | --- | ---: | ---: | ---: | --- | --- |",
+    ]
+    targets = [row for row in data["group_ranges"] if "target_speedup" in row]
+    if targets:
+        lines += [
+            f"Target: **{targets[0]['target_speedup']:g}×** baseline / current on each measured cell.",
+            "Counts refer only to these receipts; latency, CPU, and diagnostic workloads are separate.",
+            "",
+            "| Group | Role | Metric | Reached target | Measured ratios | Observed cells |",
+            "| --- | --- | --- | ---: | ---: | ---: |",
+        ]
+        lines.extend(
+            f"| {r['group']} | {r['role']} | {r['metric']} | {r['target_met_cells']} | {r['measured_ratios']} | {r['observed_cells']} |"
+            for r in targets
+        )
+        lines.append("")
+    lines += [
+        "| Group | Cell | Metric | Baseline p50 | Current p50 | Change | Speedup | Basis | Status |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
     ]
     for row in data["cells"]:
         p50 = row["p50"]
@@ -326,8 +366,9 @@ def markdown(data: dict[str, Any]) -> str:
             else "—"
         )
         role = " [diagnostic]" if row["role"] != "core" else ""
+        ratio = f"{row['speedup']:.2f}×" if row["speedup"] is not None else "—"
         lines.append(
-            f"| {row['group']} | {row['scope']}{role} | {row['metric']} | {before} | {after} | {change} | {row['change_method']} | {row['status']} |"
+            f"| {row['group']} | {row['scope']}{role} | {row['metric']} | {before} | {after} | {change} | {ratio} | {row['change_method']} | {row['status']} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -342,10 +383,19 @@ def main() -> None:
     )
     parser.add_argument("--json", type=Path, help="Write inspectable cell report")
     parser.add_argument(
+        "--target-speedup",
+        type=float,
+        help="Count cells reaching this baseline/current time ratio",
+    )
+    parser.add_argument(
         "--markdown", type=Path, help="Write Markdown table; otherwise print it"
     )
     options = parser.parse_args()
-    data = report(options.receipts)
+    if options.target_speedup is not None and not (
+        0 < options.target_speedup < math.inf
+    ):
+        parser.error("--target-speedup must be a positive finite ratio")
+    data = report(options.receipts, options.target_speedup)
     if options.json:
         options.json.parent.mkdir(parents=True, exist_ok=True)
         options.json.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

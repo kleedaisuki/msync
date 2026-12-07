@@ -264,3 +264,49 @@ references: [Callgrind instruction reads](https://valgrind.org/docs/manual/cl-ma
 [LLVM setup and object reuse](llvm-code-cache-and-runtime-20261201.md),
 [startup layout trade-offs](native-aot-startup-layout-20261201.md),
 and [filesystem flush ownership](io-flush-ownership-20261130.md).
+
+## 0.9.9: eager record retention versus immediate consumption (2026-12-07)
+
+On HEAD 381aab66, the release package binary used was Linux x64 Native AOT
+0.9.9, SHA-256 88bf4cca55ae3442536c4b813847e5dfc859dd1641701ab522a3e6298724b534.
+The [numeric-record fixture](../../tests/Performance/Corpus/compute.py) uses seed
+17 and 32,768 rows, selecting multiples of seven. A produces the eager
+snapshot before the reduction. B removes that snapshot and calls the same
+stateful row factory once per tick, then immediately consumes the row.
+The reduction only touches private accumulators in this fixture. Both print
+4682, 70015 and 134607 on separate lines. This is a source-level counterfactual
+for these inputs, not an implemented fusion optimization or permission to
+reorder arbitrary effects.
+
+Both sources were compiled with the release CLI's default O2 using
+`compile --prepare SOURCE -o BOUND`. With input `17\n32768\n`, each invocation
+started the same binary on CPU 15 with `--no-config --no-telemetry run BOUND`;
+48 shuffled A/A2/B blocks (seed 67) followed one warm-up block.
+Median wall times A/A2/B were 23.73/22.87/17.79 ms.
+Median within-block B/A changes were -21.45% wall / -22.81% child CPU;
+identical-input A2/A was -3.05% / -2.72%. A separate earlier 23-pair
+screen gave -7.20% paired wall: treat the direction and the work counts
+as more portable than the exact latency delta.
+
+| Sum of per-collection counters, separate diagnostics run | A | B |
+|---|---:|---:|
+| Collections | 5 | 6 |
+| Borrow candidates | 66,875 | 12 |
+| Owner binary searches | 117 | 6 |
+| Indexed objects, summed across collections | 66,910 | 32,783 |
+| Queued marks | 20 | 6 |
+
+The frozen sparse artifact independently reproduces all A counts above on
+the same release. A's 66,758 adjacent-owner hits explain why counting every
+borrow as an expensive search gives the wrong answer. At the producer,
+`SnapshotTransform` passes only `IsGuestPointer(callback.ReturnType)`;
+`HpirTransformImports.ElementLayout` maps true to a borrowed slot. The GC
+already supports exact roots. Preserving proven object-base results at this
+boundary is a separate hypothesis: B changes retention and scheduling as
+well and does not isolate a root-layout speedup. Window data and addresses
+of storage can genuinely be interior. [Allocator-site analysis](../../artifacts/benchmarks/runtime-residual-20261201/numeric-index-findings.md).
+
+The paired samples, both source files and separate SQLite work records
+are in [the evidence directory](../../artifacts/benchmarks/causal-attribution-20261207/).
+For counts, join metrics.record_id to records.id, restrict name to
+`hpir.heap.collect`, and sum the named `gc.*` metrics across collections.

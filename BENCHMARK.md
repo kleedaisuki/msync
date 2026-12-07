@@ -6,6 +6,16 @@ or a permanent scorecard. Choose the affected journeys before running a matrix.
 
 ## Current baseline
 
+The [recurring source compilation comparison](docs/benchmarks/source-compilation-cache-20261207.md)
+separates lookup, admission and full process latency for uncached, empty-cache
+and recurring file-source checks and runs.
+
+The [0.9.9 whole-product comparison](docs/benchmarks/whole-product-20261207.md)
+covers fresh CLI, source/object/bound application runs, editor requests, PTY
+session age, and local and OpenSSH deployments. The
+[dynamic numeric recurrence](docs/benchmarks/recurrence-readiness-20261207.md)
+is a separate checked workload, not a proxy for all six groups.
+
 The [current bottleneck map](docs/benchmarks/current-bottlenecks-20261201.md)
 attributes short CLI, source compilation, editor, local synchronization and
 short LLVM JIT costs independently and records the attribution image for each.
@@ -45,6 +55,11 @@ The [native Windows tree comparison](docs/benchmarks/windows-tree-io.md)
 keeps NTFS-local and Windows-initiated SSH deployments separate.
 
 ## I/O scenarios and distributions
+
+The [remote selector comparison](docs/benchmarks/remote-selection-nul-20261207.md)
+separates name-list construction and archive production from a complete
+OpenSSH download. It is a selected-file workload, distinct from whole-tree
+deployment below.
 
 The default `io` group measures first deployment to an absent target and
 then redeployment of a changed tree into that same target. Measure the two

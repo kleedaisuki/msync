@@ -419,3 +419,66 @@ short-source slowdown belongs to the whole command across the SDK upgrade;
 the packed startup phase has a separate observation and unchanged runtime
 code. Receipts, raw samples and the typed driver are in
 `artifacts/benchmarks/dotnet11-startup-20261204/`.
+
+### .NET 11 fresh-process floor and startup counterfactuals (2026-12-07)
+
+On Linux x64 (kernel 6.12.113, AVX2, transparent huge pages enabled),
+the exact 0.9.9 release `88bf4cca…` was evaluated on CPU 4. Parent elapsed
+time covers fork/exec, verified complete stdout/stderr and reap. The host was
+shared and concurrent builds were active; actual results and A/A controls
+are reported separately. Use these numbers to locate costs, not as service
+level objectives.
+
+Forty shuffled blocks (seed 67, warm page cache, one warm-up block) gave
+median wall times of 1.84 ms for `/usr/bin/true`, 2.68 ms for msync's
+native pipe-version route, 25.00 ms for a bound Unicode greeting and
+35.35 ms for the same source. The controls differ deliberately in work
+performed: the OS launch comparator is not a theoretical minimum. A 20×
+version goal in this harness is 0.134 ms, well below the trivial new
+process comparator. This is separate from application throughput.
+
+As a literal bound, another journey prints `ready`, then consumes an
+external line and prints its exact contents. The producer waits at least
+250 ms *after reading* `ready` before supplying that line. Twelve release
+invocations (one warm-up) had median total wall 304.17 ms; the externally
+imposed interval was 250.12 ms. Even eliminating all application work,
+the same protocol cannot exceed 304.17/250 = **1.22×** relative to
+that median. This is a demonstration of an actual external boundary, not a
+workload weight or a reason to compare paced input to CPU-only benchmarks.
+
+Two otherwise plausible pre-managed optimizations were investigated:
+
+* **Batch page population.** A read-only test shim located full pages
+  inside the writable 6,814,248-byte `.hydrated` image and applied Linux
+  [MADV_POPULATE_WRITE or THP hints](https://man7.org/linux/man-pages/man2/madvise.2.html)
+  before Native AOT startup. Paired bound greeting CPU/wall changes were
+  −5.43%/−0.22% for population, +67.44%/+81.91% for `MADV_HUGEPAGE`,
+  −2.47%/+5.02% for `MADV_NOHUGEPAGE`, versus +4.16%/−0.17% identical
+  shim A/A. Page population moved work rather than reducing end-user
+  latency. Exactly 6 of 1,664 source-image pages are pointer-free, and no
+  full page is entirely zero; skipping such pages cannot erase most
+  materialization on this release.
+* **Encode the fixup in the payload.** On this exact .NET producer image
+  every proven relocation target is below 4 GiB and no nonpointer
+  occupies the signed-64-bit interval
+  `[INT64_MIN, INT64_MIN + 2^32)`. Encode image-relative target offsets
+  in that range and use a four-lane signed comparison and masked
+  image-base add. This removes bitmap extraction and the per-slot pointer
+  arithmetic from the AVX2 hot path. Two independent links used the
+  same managed Native AOT object `e47f0058…`, 0.9.9 sources, and the
+  .NET 11 runtime archives. Checking of the full target range and absence
+  of scalar collisions preceded launch. The experiment is confined to
+  the AVX2 target and this verified payload. Both uninstrumented arms
+  produced exactly `hello 𐐀\n`.
+
+| Randomized within-block change vs matched stock relink | A/A wall / CPU | In-band tags wall / CPU |
+|---|---:|---:|
+| Bound greeting, 48 blocks | +1.58% / +2.48% | +4.75% / +5.18% |
+| Fresh source greeting, 48 blocks | +1.13% / +0.15% | +6.98% / +8.02% |
+
+A separate 32-block phase capture of the actual materialization interval
+had −0.42% B/A versus −4.80% A/A; simulated operation count alone does
+not explain wall time. Neither page hints nor a new packed format was
+selected. The [archived inputs, hashes, counterfactual source and all
+per-block samples](../../artifacts/benchmarks/startup-fixed-20261207/)
+are separate from the recurrence and full product matrix.

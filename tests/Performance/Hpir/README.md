@@ -93,3 +93,18 @@ actual profile cache outcomes without overriding user selection. Use an explicit
 owned cache directory or `MSYNC_JIT_CACHE=off` when designing a controlled
 cold/warm experiment; its fresh-process timings preserve configured/default
 per-user caching and make no in-process warm-state claim.
+
+`source_cache_pairs.py` measures file-source checks and full corpus runs as
+four-arm randomized blocks: clean control, cache-off candidate, fresh empty
+cache, and warm cache. Every arm launches a new real CLI. Example:
+
+```sh
+taskset -c 12 python3 tests/Performance/Hpir/source_cache_pairs.py \
+  --control OLD_NATIVE --candidate NEW_NATIVE --pairs 9 \
+  --work .temp/source-cache-pairs
+```
+
+`snapshot_roots.py` compares exact and borrowed element ownership in the
+same source-generated sparse snapshot on one Native AOT executable. It checks
+the complete disassembly delta, independent stdout oracle, collection counters,
+and balanced fresh-process A/A/B timings. See the [experiment and controls](../../../docs/benchmarks/snapshot-root-provenance-20261207.md).

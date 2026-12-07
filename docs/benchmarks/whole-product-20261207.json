@@ -1,0 +1,3896 @@
+{
+  "schema": 1,
+  "experiment": "revision B versus clean build of 381aab66",
+  "platform": "Linux-6.12.113+deb13-amd64-x86_64-with-glibc2.41",
+  "started_utc": "2026-12-07T13:51:09.785496+00:00",
+  "finished_utc": "2026-12-07T13:54:21.241412+00:00",
+  "jit_policy": "auto",
+  "harness_sha256": "31874727a88b388f545a9313324102b3ddf4fdf98b02252d3b504072e8516c8f",
+  "python": "3.15.2",
+  "configuration": {
+    "groups": [
+      "cli",
+      "io",
+      "applications",
+      "interactive",
+      "editor",
+      "session"
+    ],
+    "samples": 3,
+    "warmups": 1,
+    "seeds": [
+      17
+    ],
+    "scale": "standard",
+    "route": "all",
+    "workloads": [],
+    "submissions": 256,
+    "window": 64,
+    "cpu": 6,
+    "profile": "off",
+    "jit": "auto",
+    "concurrency": [],
+    "requests": 48,
+    "distribution": "both",
+    "io_profiles": [
+      "source-tree",
+      "release-v1",
+      "artifact-batch"
+    ],
+    "io_transports": [
+      "local",
+      "ssh-loopback",
+      "ssh-download"
+    ]
+  },
+  "images": {
+    "baseline": {
+      "version": "msync 0.9.9",
+      "sha256": "8bb3bea01f19902956f18b839ea1daa411d4f09278713a240038f076af2ce09a",
+      "payload_sha256": {
+        "libLLVM.so.22.1": "f15457fb04de09e1e9eb337036fc63d61f0bc9f4928c56470db2164717163fe8",
+        "libe_sqlite3.so": "b0f5c48026fedcf9f05cf31c6fadf9e1e001ca59cd85aa68b8b6814e52c18a07",
+        "msync": "8bb3bea01f19902956f18b839ea1daa411d4f09278713a240038f076af2ce09a"
+      }
+    },
+    "current": {
+      "version": "msync 0.9.9",
+      "sha256": "343b650ed8762e319d91cff7c98832fa6cd495089b46173c40ffee2125bf60fc",
+      "payload_sha256": {
+        "libLLVM.so.22.1": "f15457fb04de09e1e9eb337036fc63d61f0bc9f4928c56470db2164717163fe8",
+        "libe_sqlite3.so": "b0f5c48026fedcf9f05cf31c6fadf9e1e001ca59cd85aa68b8b6814e52c18a07",
+        "msync": "343b650ed8762e319d91cff7c98832fa6cd495089b46173c40ffee2125bf60fc"
+      }
+    }
+  },
+  "oracle_status": "All loaded receipts completed their harness checks",
+  "metric": "Elapsed milliseconds for one process, request or age-matched PTY submission as specified by group and scope; process startup is not comparable to a warm editor request. No production workload weights.",
+  "group_ranges": [
+    {
+      "group": "applications",
+      "role": "core",
+      "metric": "wall_ms",
+      "observed_cells": 36,
+      "completed_cells": 36,
+      "matched_cells": 36,
+      "improved_cells": 32,
+      "change_percent_range": [
+        -63.5251138671286,
+        35.5917074552744
+      ],
+      "target_speedup": 20.0,
+      "measured_ratios": 36,
+      "target_met_cells": 0
+    },
+    {
+      "group": "cli",
+      "role": "core",
+      "metric": "wall_ms",
+      "observed_cells": 7,
+      "completed_cells": 7,
+      "matched_cells": 7,
+      "improved_cells": 3,
+      "change_percent_range": [
+        -17.934709438281704,
+        26.22791569541727
+      ],
+      "target_speedup": 20.0,
+      "measured_ratios": 7,
+      "target_met_cells": 0
+    },
+    {
+      "group": "editor",
+      "role": "core",
+      "metric": "wall_ms",
+      "observed_cells": 14,
+      "completed_cells": 14,
+      "matched_cells": 14,
+      "improved_cells": 8,
+      "change_percent_range": [
+        -47.75643460662281,
+        51.98559512450367
+      ],
+      "target_speedup": 20.0,
+      "measured_ratios": 14,
+      "target_met_cells": 0
+    },
+    {
+      "group": "interactive",
+      "role": "core",
+      "metric": "wall_ms",
+      "observed_cells": 7,
+      "completed_cells": 7,
+      "matched_cells": 7,
+      "improved_cells": 6,
+      "change_percent_range": [
+        -24.28078428687511,
+        1.6854630057258069
+      ],
+      "target_speedup": 20.0,
+      "measured_ratios": 7,
+      "target_met_cells": 0
+    },
+    {
+      "group": "io",
+      "role": "core",
+      "metric": "wall_ms",
+      "observed_cells": 18,
+      "completed_cells": 18,
+      "matched_cells": 18,
+      "improved_cells": 11,
+      "change_percent_range": [
+        -9.75558795640189,
+        12.161503666377227
+      ],
+      "target_speedup": 20.0,
+      "measured_ratios": 18,
+      "target_met_cells": 0
+    },
+    {
+      "group": "session",
+      "role": "core",
+      "metric": "wall_ms",
+      "observed_cells": 10,
+      "completed_cells": 10,
+      "matched_cells": 10,
+      "improved_cells": 8,
+      "change_percent_range": [
+        -14.21582298283013,
+        22.47329223853658
+      ],
+      "target_speedup": 20.0,
+      "measured_ratios": 10,
+      "target_met_cells": 0
+    }
+  ],
+  "cells": [
+    {
+      "group": "cli",
+      "scope": "startup",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 1.650006,
+        "current": 1.689971
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 2.4221124044397246,
+      "speedup": 0.9763516652060894,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          1.650006,
+          1.57846,
+          1.732433
+        ],
+        "current": [
+          1.689971,
+          1.617998,
+          1.693187
+        ]
+      }
+    },
+    {
+      "group": "cli",
+      "scope": "check-small",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 15.402487,
+        "current": 16.140298
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -7.863950802230835,
+      "speedup": 1.0853515086733418,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          25.691005,
+          15.402487,
+          14.969789
+        ],
+        "current": [
+          16.268233,
+          14.191243,
+          16.140298
+        ]
+      }
+    },
+    {
+      "group": "cli",
+      "scope": "check-batch",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 18.423435,
+        "current": 23.632055
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 26.22791569541727,
+      "speedup": 0.7922177867635545,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          18.423435,
+          18.278545,
+          20.585753
+        ],
+        "current": [
+          23.255518,
+          32.508649,
+          23.632055
+        ]
+      }
+    },
+    {
+      "group": "cli",
+      "scope": "copy-file-source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 17.920249,
+        "current": 16.928085
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -5.536552533393923,
+      "speedup": 1.058610528007155,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          17.920249,
+          20.483842,
+          17.152211
+        ],
+        "current": [
+          16.928085,
+          16.797559,
+          20.829194
+        ]
+      }
+    },
+    {
+      "group": "cli",
+      "scope": "copy-file-object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 18.762038,
+        "current": 16.458141
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -17.934709438281704,
+      "speedup": 1.2185419598897742,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          27.238527,
+          18.762038,
+          17.778768
+        ],
+        "current": [
+          19.752344,
+          15.397121,
+          16.458141
+        ]
+      }
+    },
+    {
+      "group": "cli",
+      "scope": "copy-tree-source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 141.399455,
+        "current": 181.936857
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 13.584538387531042,
+      "speedup": 0.8804015178440667,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          136.965366,
+          167.221317,
+          141.399455
+        ],
+        "current": [
+          143.880915,
+          189.937561,
+          181.936857
+        ]
+      }
+    },
+    {
+      "group": "cli",
+      "scope": "copy-tree-object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 147.022436,
+        "current": 144.423407
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 9.63081036148794,
+      "speedup": 0.9121523381088575,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          130.306698,
+          168.982329,
+          147.022436
+        ],
+        "current": [
+          143.043824,
+          144.423407,
+          161.181888
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "local/source-tree/17/first-deploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 222.434403,
+        "current": 230.603751
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 3.6726998565954627,
+      "speedup": 0.9645740888230392,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          222.434403,
+          202.912623,
+          229.951718
+        ],
+        "current": [
+          230.603751,
+          230.2389,
+          232.147907
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "local/source-tree/17/redeploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 224.200116,
+        "current": 229.952969
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 2.565945594782826,
+      "speedup": 0.9749824800044222,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          237.472173,
+          210.830693,
+          224.200116
+        ],
+        "current": [
+          258.312398,
+          191.985031,
+          229.952969
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "local/release-v1/17/first-deploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 86.590371,
+        "current": 76.31709
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -6.759885206265714,
+      "speedup": 1.072499752077954,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          78.84054,
+          90.17984,
+          86.590371
+        ],
+        "current": [
+          73.51101,
+          76.31709,
+          92.218099
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "local/release-v1/17/redeploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 79.206867,
+        "current": 85.199495
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 7.565793506262519,
+      "speedup": 0.9296635737101494,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          76.814389,
+          89.736025,
+          79.206867
+        ],
+        "current": [
+          98.655098,
+          78.397876,
+          85.199495
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "local/artifact-batch/17/first-deploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 165.811615,
+        "current": 155.662588
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -0.927224672147442,
+      "speedup": 1.0093590259188667,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          165.811615,
+          168.686321,
+          151.00461
+        ],
+        "current": [
+          177.524112,
+          155.662588,
+          149.604458
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "local/artifact-batch/17/redeploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 173.851926,
+        "current": 177.714978
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 2.2220357800350143,
+      "speedup": 0.9782626538096298,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          173.851926,
+          192.305962,
+          161.988501
+        ],
+        "current": [
+          177.714978,
+          192.023485,
+          172.419237
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-loopback/source-tree/17/first-deploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 500.888212,
+        "current": 583.441648
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 11.082487328398694,
+      "speedup": 0.9002319123838577,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          500.332582,
+          562.824904,
+          500.888212
+        ],
+        "current": [
+          555.781877,
+          583.521853,
+          583.441648
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-loopback/source-tree/17/redeploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 1450.142404,
+        "current": 1377.008584
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -3.8658981820617777,
+      "speedup": 1.0402135985977499,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          1387.366455,
+          1450.142404,
+          1600.835539
+        ],
+        "current": [
+          1377.008584,
+          1338.290616,
+          1538.948867
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-loopback/release-v1/17/first-deploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 476.990063,
+        "current": 565.251987
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 12.161503666377227,
+      "speedup": 0.8915714994107833,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          476.990063,
+          417.058443,
+          510.032526
+        ],
+        "current": [
+          534.999227,
+          575.186893,
+          565.251987
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-loopback/release-v1/17/redeploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 780.125539,
+        "current": 755.216335
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -4.876625687163982,
+      "speedup": 1.0512663235760122,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          793.9335,
+          673.11214,
+          780.125539
+        ],
+        "current": [
+          755.216335,
+          885.871223,
+          681.161337
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-loopback/artifact-batch/17/first-deploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 999.760717,
+        "current": 968.596959
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -0.1611425452061943,
+      "speedup": 1.0016140263351787,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          970.1603,
+          1000.996263,
+          999.760717
+        ],
+        "current": [
+          968.596959,
+          1069.284997,
+          891.132327
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-loopback/artifact-batch/17/redeploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 1315.856268,
+        "current": 1238.200723
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -5.162401923608806,
+      "speedup": 1.0544341276911138,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          1315.856268,
+          1325.445384,
+          1298.800529
+        ],
+        "current": [
+          1182.506474,
+          1257.020566,
+          1238.200723
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-download/source-tree/17/first-deploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 733.400274,
+        "current": 664.491102
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -9.402988977211512,
+      "speedup": 1.1037891744005364,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          660.059458,
+          773.157718,
+          733.400274
+        ],
+        "current": [
+          664.491102,
+          700.457783,
+          606.647856
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-download/source-tree/17/redeploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 693.002465,
+        "current": 662.882289
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -4.346330283255195,
+      "speedup": 1.0454381969466076,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          719.219569,
+          672.785518,
+          693.002465
+        ],
+        "current": [
+          647.379387,
+          689.722224,
+          662.882289
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-download/release-v1/17/first-deploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 565.124445,
+        "current": 528.019519
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -6.565797379371919,
+      "speedup": 1.0702718832634672,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          565.124445,
+          482.690526,
+          581.197558
+        ],
+        "current": [
+          528.019519,
+          566.719986,
+          442.815081
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-download/release-v1/17/redeploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 560.861486,
+        "current": 536.504216
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -5.606059746452264,
+      "speedup": 1.0593900385066461,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          685.079143,
+          531.625405,
+          560.861486
+        ],
+        "current": [
+          536.504216,
+          566.416913,
+          529.419256
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-download/artifact-batch/17/first-deploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 952.872365,
+        "current": 957.786771
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 0.5157465134378203,
+      "speedup": 0.9948689978304157,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          1080.489686,
+          940.213196,
+          952.872365
+        ],
+        "current": [
+          990.608963,
+          956.696915,
+          957.786771
+        ]
+      }
+    },
+    {
+      "group": "io",
+      "scope": "ssh-download/artifact-batch/17/redeploy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 1082.310535,
+        "current": 987.427475
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -9.75558795640189,
+      "speedup": 1.1081018506906428,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          1121.733362,
+          1082.310535,
+          1049.029525
+        ],
+        "current": [
+          1008.503567,
+          987.427475,
+          946.690527
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "signal-hysteresis/reference/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 28.006131,
+        "current": 24.426365
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -7.625449447510036,
+      "speedup": 1.0825492454567023,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          28.006131,
+          26.442743,
+          38.049514
+        ],
+        "current": [
+          37.814052,
+          24.426365,
+          22.979948
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "signal-hysteresis/reference/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 35.622585,
+        "current": 24.871062
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -30.18175968981477,
+      "speedup": 1.432290466727959,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          35.622585,
+          25.304084,
+          38.395769
+        ],
+        "current": [
+          24.871062,
+          23.048768,
+          25.774362
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "signal-hysteresis/reference/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 55.329922,
+        "current": 31.888554
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -42.366529994385324,
+      "speedup": 1.7351028836240114,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          55.329922,
+          60.148358,
+          44.153746
+        ],
+        "current": [
+          31.888554,
+          30.485642,
+          39.957867
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "numeric-record-stream/reference/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 29.176972,
+        "current": 24.775541
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -14.493316852756344,
+      "speedup": 1.1694992288240051,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          24.255096,
+          37.010296,
+          29.176972
+        ],
+        "current": [
+          23.937953,
+          24.775541,
+          24.948261
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "numeric-record-stream/reference/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 24.259429,
+        "current": 32.893774
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 35.5917074552744,
+      "speedup": 0.7375082287608591,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          25.880422,
+          24.259429,
+          23.410925
+        ],
+        "current": [
+          25.176306,
+          32.893774,
+          34.733813
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "numeric-record-stream/reference/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 44.042927,
+        "current": 34.851781
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -26.311702671350602,
+      "speedup": 1.3570675890908506,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          44.042927,
+          48.490659,
+          33.48822
+        ],
+        "current": [
+          32.454483,
+          34.851781,
+          43.267814
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "set-dedup/reference/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 66.413574,
+        "current": 77.975801
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 8.702369214358207,
+      "speedup": 0.9199431504827887,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          66.413574,
+          80.217236,
+          61.718434
+        ],
+        "current": [
+          77.975801,
+          81.643285,
+          67.0894
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "set-dedup/reference/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 66.014474,
+        "current": 57.557054
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -10.297696911074949,
+      "speedup": 1.1147985788153787,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          69.655853,
+          64.164522,
+          66.014474
+        ],
+        "current": [
+          69.208037,
+          57.557054,
+          53.504433
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "set-dedup/reference/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 208.737135,
+        "current": 79.105041
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -62.02799600648299,
+      "speedup": 2.6335191584060995,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          219.735163,
+          208.324641,
+          208.737135
+        ],
+        "current": [
+          94.680074,
+          79.105041,
+          69.79172
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "bounded-sensor-pipeline/reference/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 25.990408,
+        "current": 24.593147
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -5.37606412334889,
+      "speedup": 1.0568150550232551,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          24.115017,
+          25.990408,
+          37.632841
+        ],
+        "current": [
+          36.302581,
+          24.593147,
+          23.744285
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "bounded-sensor-pipeline/reference/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 40.740063,
+        "current": 30.171566
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -23.731036884341737,
+      "speedup": 1.3111493314568174,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          40.740063,
+          42.104251,
+          30.545943
+        ],
+        "current": [
+          31.171168,
+          30.171566,
+          23.297074
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "bounded-sensor-pipeline/reference/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 76.093258,
+        "current": 35.257106
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -54.36802329011192,
+      "speedup": 2.1914457187722665,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          64.88333,
+          77.264034,
+          76.093258
+        ],
+        "current": [
+          44.259915,
+          35.257106,
+          34.469855
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "live-policy-dispatch/reference/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 40.299369,
+        "current": 30.059868
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -25.408588903712104,
+      "speedup": 1.3406369249525645,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          42.259728,
+          28.692096,
+          40.299369
+        ],
+        "current": [
+          28.301395,
+          31.067293,
+          30.059868
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "live-policy-dispatch/reference/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 39.8285,
+        "current": 40.813582
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -8.534890844495768,
+      "speedup": 1.0933130777768514,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          32.745517,
+          45.76349,
+          39.8285
+        ],
+        "current": [
+          48.841215,
+          40.813582,
+          36.429181
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "live-policy-dispatch/reference/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 99.309663,
+        "current": 56.165327
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -43.612455190935314,
+      "speedup": 1.7734412863445745,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          98.43842,
+          99.309663,
+          100.778158
+        ],
+        "current": [
+          56.165327,
+          40.698536,
+          56.826329
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "unicode-path-manifest/reference/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 187.131535,
+        "current": 191.536329
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -3.756104496230428,
+      "speedup": 1.0390269375171262,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          164.274579,
+          200.303454,
+          187.131535
+        ],
+        "current": [
+          213.156533,
+          191.536329,
+          180.102679
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "unicode-path-manifest/reference/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 202.262674,
+        "current": 164.244978
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -11.7004082889404,
+      "speedup": 1.1325080678427975,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          208.740408,
+          202.262674,
+          173.581247
+        ],
+        "current": [
+          184.316928,
+          164.244978,
+          159.397934
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "unicode-path-manifest/reference/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 199.241051,
+        "current": 188.578785
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -5.351440351516712,
+      "speedup": 1.0565401139900228,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          199.241051,
+          199.705011,
+          194.826236
+        ],
+        "current": [
+          188.578785,
+          178.004125,
+          245.974759
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "signal-hysteresis/long-bursts/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 38.735253,
+        "current": 32.708535
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -25.539537740309825,
+      "speedup": 1.3429946170792963,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          38.735253,
+          45.285757,
+          28.114483
+        ],
+        "current": [
+          24.577173,
+          33.719984,
+          32.708535
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "signal-hysteresis/long-bursts/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 25.683434,
+        "current": 37.092752
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 31.14401188838518,
+      "speedup": 0.7625205189323367,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          25.683434,
+          28.713067,
+          25.652636
+        ],
+        "current": [
+          25.64374,
+          37.655468,
+          37.092752
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "signal-hysteresis/long-bursts/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 58.409273,
+        "current": 42.483784
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -22.629504393934162,
+      "speedup": 1.2924823502379117,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          48.625291,
+          67.262104,
+          58.409273
+        ],
+        "current": [
+          42.483784,
+          26.892333,
+          45.191544
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "numeric-record-stream/sparse-selection/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 33.812834,
+        "current": 20.520326
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -39.904072437883265,
+      "speedup": 1.6640062655932444,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          35.931696,
+          21.786537,
+          33.812834
+        ],
+        "current": [
+          21.593486,
+          20.520326,
+          20.302574
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "numeric-record-stream/sparse-selection/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 32.402386,
+        "current": 22.612132
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -17.22632092587255,
+      "speedup": 1.2081135104608027,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          33.207883,
+          22.01639,
+          32.402386
+        ],
+        "current": [
+          22.612132,
+          21.149264,
+          26.820647
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "numeric-record-stream/sparse-selection/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 50.276147,
+        "current": 37.828451
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -36.28524715018078,
+      "speedup": 1.5694952193522276,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          59.371573,
+          50.276147,
+          42.788883
+        ],
+        "current": [
+          37.828451,
+          32.000528,
+          57.348961
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "set-dedup/broad-expiring-window/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 94.013915,
+        "current": 79.517928
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -0.7276720685443161,
+      "speedup": 1.0073300594808934,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          94.013915,
+          94.243961,
+          76.713821
+        ],
+        "current": [
+          93.329802,
+          79.45708,
+          79.517928
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "set-dedup/broad-expiring-window/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 83.966524,
+        "current": 77.436029
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -8.686280901842313,
+      "speedup": 1.0951256940099547,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          84.802185,
+          83.966524,
+          83.885919
+        ],
+        "current": [
+          77.436029,
+          72.746218,
+          88.358238
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "set-dedup/broad-expiring-window/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 228.697203,
+        "current": 91.149261
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -63.5251138671286,
+      "speedup": 2.741612396971388,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          228.697203,
+          225.170559,
+          272.108911
+        ],
+        "current": [
+          91.149261,
+          82.130705,
+          92.346442
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "bounded-sensor-pipeline/high-rejection/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 42.524415,
+        "current": 33.594735
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -18.328981127665134,
+      "speedup": 1.2244245435007528,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          42.524415,
+          44.003917,
+          30.040686
+        ],
+        "current": [
+          34.730123,
+          33.594735,
+          29.561174
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "bounded-sensor-pipeline/high-rejection/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 32.257263,
+        "current": 38.745758
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 1.388915110373734,
+      "speedup": 0.9863011147829943,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          31.525832,
+          32.257263,
+          43.062228
+        ],
+        "current": [
+          45.205138,
+          32.705289,
+          38.745758
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "bounded-sensor-pipeline/high-rejection/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 79.730157,
+        "current": 47.879807
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -43.34334449111853,
+      "speedup": 1.765017703601019,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          79.730157,
+          66.940198,
+          84.508707
+        ],
+        "current": [
+          40.074326,
+          48.68195,
+          47.879807
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "live-policy-dispatch/dominant-policy/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 39.010597,
+        "current": 33.322732
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -21.20258082975547,
+      "speedup": 1.2690770973595793,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          39.010597,
+          43.19851,
+          31.891107
+        ],
+        "current": [
+          29.704295,
+          34.039311,
+          33.322732
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "live-policy-dispatch/dominant-policy/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 32.004383,
+        "current": 31.4045
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -1.8743776438370885,
+      "speedup": 1.0191018166186374,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          30.965879,
+          32.004383,
+          45.368993
+        ],
+        "current": [
+          40.148836,
+          31.4045,
+          28.722766
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "live-policy-dispatch/dominant-policy/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 103.309696,
+        "current": 41.373993
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -56.79353979454132,
+      "speedup": 2.3144687050147663,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          95.758812,
+          103.736861,
+          103.309696
+        ],
+        "current": [
+          41.373993,
+          54.813479,
+          41.151331
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "unicode-path-manifest/unicode-heavy/standard/17/bound",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 202.964954,
+        "current": 190.379903
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -0.057567303078553955,
+      "speedup": 1.0005760046211114,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          202.964954,
+          189.791764,
+          215.06647
+        ],
+        "current": [
+          190.379903,
+          189.682506,
+          241.095833
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "unicode-path-manifest/unicode-heavy/standard/17/object",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 200.380563,
+        "current": 191.60622
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -2.664668129513137,
+      "speedup": 1.0273761652455113,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          177.714382,
+          200.764845,
+          200.380563
+        ],
+        "current": [
+          190.672733,
+          191.60622,
+          195.041086
+        ]
+      }
+    },
+    {
+      "group": "applications",
+      "scope": "unicode-path-manifest/unicode-heavy/standard/17/source",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 236.036608,
+        "current": 188.320007
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -19.487384077142988,
+      "speedup": 1.2420413726938742,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          233.90124,
+          256.698346,
+          236.036608
+        ],
+        "current": [
+          188.320007,
+          216.66294,
+          168.732785
+        ]
+      }
+    },
+    {
+      "group": "interactive",
+      "scope": "repl-copy",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 3.943361,
+        "current": 3.80148
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -5.679692853850026,
+      "speedup": 1.0602170733503793,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          4.030394,
+          3.604194,
+          3.943361
+        ],
+        "current": [
+          3.80148,
+          3.871754,
+          3.468081
+        ]
+      }
+    },
+    {
+      "group": "interactive",
+      "scope": "repl-scalar",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 2.549693,
+        "current": 1.98925
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -7.403205013309455,
+      "speedup": 1.0799509854998064,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          2.712421,
+          1.966653,
+          2.549693
+        ],
+        "current": [
+          1.809597,
+          1.98925,
+          2.360934
+        ]
+      }
+    },
+    {
+      "group": "interactive",
+      "scope": "lsp-initialize",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 13.316576,
+        "current": 13.905654
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -10.642936638254364,
+      "speedup": 1.119105711824575,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          13.316576,
+          13.230775,
+          23.666263
+        ],
+        "current": [
+          22.931902,
+          11.822632,
+          13.905654
+        ]
+      }
+    },
+    {
+      "group": "interactive",
+      "scope": "lsp-hover",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 0.201369,
+        "current": 0.204763
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 1.6854630057258069,
+      "speedup": 0.9834247398211591,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          0.224992,
+          0.173073,
+          0.201369
+        ],
+        "current": [
+          0.126932,
+          0.26492,
+          0.204763
+        ]
+      }
+    },
+    {
+      "group": "interactive",
+      "scope": "lsp-tokens",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 0.543924,
+        "current": 0.538275
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -1.9528463535346652,
+      "speedup": 1.0199174201484336,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          0.543924,
+          0.458367,
+          0.629885
+        ],
+        "current": [
+          0.533302,
+          0.562583,
+          0.538275
+        ]
+      }
+    },
+    {
+      "group": "interactive",
+      "scope": "lsp-edit",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 6.127614,
+        "current": 5.245717
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -5.603116946959952,
+      "speedup": 1.059357012284099,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          6.127614,
+          10.335584,
+          4.377617
+        ],
+        "current": [
+          5.245717,
+          10.147122,
+          4.132334
+        ]
+      }
+    },
+    {
+      "group": "interactive",
+      "scope": "lsp-delta",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 4.496046,
+        "current": 3.503339
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -24.28078428687511,
+      "speedup": 1.3206687240246517,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          4.690464,
+          4.496046,
+          4.206318
+        ],
+        "current": [
+          3.503339,
+          4.759926,
+          3.184991
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "realistic/cold_standard_completion_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 3.998646,
+        "current": 3.93182
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -1.6712157065166489,
+      "speedup": 1.0169962002329709,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          3.355618,
+          3.998646,
+          4.46276
+        ],
+        "current": [
+          7.228495,
+          3.93182,
+          3.896743
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "realistic/first_resolve_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 0.295965,
+        "current": 0.354622
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -5.295730951600386,
+      "speedup": 1.0559186085781829,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          0.375189,
+          0.212987,
+          0.295965
+        ],
+        "current": [
+          0.35532,
+          0.354622,
+          0.217053
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "realistic/typed_hover_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 0.375413,
+        "current": 0.465508
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 40.45235407954038,
+      "speedup": 0.7119852184418954,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          0.381869,
+          0.275641,
+          0.375413
+        ],
+        "current": [
+          0.536344,
+          0.465508,
+          0.316953
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "realistic/first_tokens_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 0.659264,
+        "current": 0.664006
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": -5.245648599546515,
+      "speedup": 1.0553605034704656,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          0.834444,
+          0.444145,
+          0.659264
+        ],
+        "current": [
+          0.790672,
+          0.664006,
+          0.420807
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "realistic/repeated_tokens_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 0.169512,
+        "current": 0.220958
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 48.017792306970875,
+      "speedup": 0.6755944568651056,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          0.169512,
+          0.149278,
+          0.276689
+        ],
+        "current": [
+          0.255199,
+          0.220958,
+          0.174905
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "realistic/ordinary_completion_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 0.789481,
+        "current": 0.84586
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 40.36560838483134,
+      "speedup": 0.7124252240323459,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          0.789481,
+          0.602612,
+          0.862821
+        ],
+        "current": [
+          1.180863,
+          0.84586,
+          0.598967
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "realistic/selected_resolve_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 0.21783,
+        "current": 0.246893
+      },
+      "sample_counts": {
+        "baseline": 3,
+        "current": 3
+      },
+      "change_percent": 51.98559512450367,
+      "speedup": 0.6579570907235118,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "baseline": [
+          0.233008,
+          0.162445,
+          0.21783
+        ],
+        "current": [
+          0.362076,
+          0.246893,
+          0.231631
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "flat400/initialize_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "current": 11.277668,
+        "baseline": 21.586712
+      },
+      "sample_counts": {
+        "current": 3,
+        "baseline": 3
+      },
+      "change_percent": -47.75643460662281,
+      "speedup": 1.9141113215959185,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "current": [
+          11.295809,
+          11.277668,
+          9.701806
+        ],
+        "baseline": [
+          27.594696,
+          21.586712,
+          11.207443
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "flat400/open_hover_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "current": 12.899538,
+        "baseline": 13.584152
+      },
+      "sample_counts": {
+        "current": 3,
+        "baseline": 3
+      },
+      "change_percent": -8.523197973898867,
+      "speedup": 1.0931733268448425,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "current": [
+          12.313084,
+          12.899538,
+          13.011299
+        ],
+        "baseline": [
+          13.460335,
+          13.584152,
+          14.739361
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "flat400/semantic_tokens_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "current": 2.616551,
+        "baseline": 2.722254
+      },
+      "sample_counts": {
+        "current": 3,
+        "baseline": 3
+      },
+      "change_percent": -14.080390735030601,
+      "speedup": 1.1638786635028537,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "current": [
+          2.752116,
+          2.33895,
+          2.616551
+        ],
+        "baseline": [
+          2.384184,
+          2.722254,
+          3.715067
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "flat400/repeated_semantic_tokens_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "current": 0.943106,
+        "baseline": 1.341688
+      },
+      "sample_counts": {
+        "current": 3,
+        "baseline": 3
+      },
+      "change_percent": -29.707502787533315,
+      "speedup": 1.4226269369508835,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "current": [
+          1.100156,
+          0.903768,
+          0.943106
+        ],
+        "baseline": [
+          1.586189,
+          0.981546,
+          1.341688
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "flat400/completion_after_burst_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "current": 21.451223,
+        "baseline": 29.92067
+      },
+      "sample_counts": {
+        "current": 3,
+        "baseline": 3
+      },
+      "change_percent": -26.073831234394152,
+      "speedup": 1.3527009673268093,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "current": [
+          22.119205,
+          18.867559,
+          21.451223
+        ],
+        "baseline": [
+          29.92067,
+          19.692602,
+          36.044857
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "flat400/whole_burst_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "current": 38.737808,
+        "baseline": 36.946783
+      },
+      "sample_counts": {
+        "current": 3,
+        "baseline": 3
+      },
+      "change_percent": 1.1423538552733925,
+      "speedup": 0.9887054847773465,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "current": [
+          37.368846,
+          38.737808,
+          44.237467
+        ],
+        "baseline": [
+          36.946783,
+          29.43179,
+          49.902126
+        ]
+      }
+    },
+    {
+      "group": "editor",
+      "scope": "flat400/selected_completion_resolve_ms",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "current": 0.424003,
+        "baseline": 0.370607
+      },
+      "sample_counts": {
+        "current": 3,
+        "baseline": 3
+      },
+      "change_percent": 12.46286629745157,
+      "speedup": 0.8891823878604632,
+      "change_method": "median paired percent change",
+      "samples_ms": {
+        "current": [
+          0.355775,
+          0.424003,
+          0.501511
+        ],
+        "baseline": [
+          0.370607,
+          0.377016,
+          0.348192
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "fixed/prompt/startup",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 78.781159,
+        "current": 73.520905
+      },
+      "sample_counts": {
+        "baseline": 1,
+        "current": 1
+      },
+      "change_percent": -6.677045713430041,
+      "speedup": 1.0715477319001991,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          78.781159
+        ],
+        "current": [
+          73.520905
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "fixed/prompt/submissions-1-64",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 3.758313,
+        "current": 3.23665
+      },
+      "sample_counts": {
+        "baseline": 64,
+        "current": 64
+      },
+      "change_percent": -13.880243609300235,
+      "speedup": 1.1611737444580044,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          5.057769,
+          4.52857,
+          4.399504,
+          7.866809,
+          18.682044,
+          4.114616,
+          4.718335,
+          4.664172,
+          4.625207,
+          4.422439,
+          4.578156,
+          4.436072,
+          6.509001,
+          3.772832,
+          3.758313,
+          3.02257,
+          3.427158,
+          3.707407,
+          3.287243,
+          5.793301,
+          3.739809,
+          9.743281,
+          3.25078,
+          3.567871,
+          3.974331,
+          4.638378,
+          4.236498,
+          4.538836,
+          4.713025,
+          16.681544,
+          3.125578,
+          3.034655,
+          3.144672,
+          2.990811,
+          2.94635,
+          2.873933,
+          3.098116,
+          5.358865,
+          2.996112,
+          2.990194,
+          3.392064,
+          3.7806,
+          3.045288,
+          3.025294,
+          5.333289,
+          4.605292,
+          4.17168,
+          4.626296,
+          4.296763,
+          9.587055,
+          3.051487,
+          13.07781,
+          3.227807,
+          3.360675,
+          3.092769,
+          3.060651,
+          3.103053,
+          6.857087,
+          3.203093,
+          3.175131,
+          3.383444,
+          3.0524,
+          3.241547,
+          2.963595
+        ],
+        "current": [
+          3.626592,
+          3.166239,
+          3.274269,
+          2.947299,
+          15.014088,
+          3.704056,
+          3.605667,
+          3.693736,
+          3.083798,
+          3.643458,
+          3.323871,
+          2.953321,
+          5.574563,
+          3.47323,
+          2.98756,
+          3.240463,
+          3.164028,
+          3.398638,
+          13.751131,
+          3.706452,
+          11.056669,
+          3.372354,
+          2.963246,
+          3.202916,
+          3.08989,
+          2.969526,
+          2.914558,
+          2.870112,
+          5.302782,
+          2.93109,
+          2.902125,
+          2.858381,
+          3.16067,
+          3.158001,
+          3.065215,
+          3.224325,
+          4.541734,
+          2.9918,
+          2.95713,
+          2.880975,
+          2.829251,
+          3.014842,
+          13.581939,
+          3.243584,
+          4.993836,
+          3.66187,
+          3.62424,
+          3.680934,
+          3.23665,
+          9.334631,
+          3.12542,
+          3.649397,
+          3.425692,
+          2.703022,
+          4.121598,
+          4.032237,
+          3.14457,
+          5.290993,
+          3.067597,
+          3.032592,
+          3.078382,
+          3.253842,
+          3.350979,
+          3.077962
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "fixed/prompt/submissions-65-128",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 3.198134,
+        "current": 3.91686
+      },
+      "sample_counts": {
+        "baseline": 64,
+        "current": 64
+      },
+      "change_percent": 22.47329223853658,
+      "speedup": 0.8165045470095945,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          4.299315,
+          3.263912,
+          3.194453,
+          3.032736,
+          3.113472,
+          3.172512,
+          2.770601,
+          2.949729,
+          6.041967,
+          3.669491,
+          3.384441,
+          3.955911,
+          3.47016,
+          9.098618,
+          3.456016,
+          2.901028,
+          3.098785,
+          3.663012,
+          3.724962,
+          3.470653,
+          3.098993,
+          5.250912,
+          3.13571,
+          3.069002,
+          3.198134,
+          3.042231,
+          2.821888,
+          2.880691,
+          4.592669,
+          3.213221,
+          3.40126,
+          3.321051,
+          3.203669,
+          13.228527,
+          3.223888,
+          2.814839,
+          5.068045,
+          3.104614,
+          3.563369,
+          2.987335,
+          2.974129,
+          8.54335,
+          2.836645,
+          3.154294,
+          2.834436,
+          2.896577,
+          2.914745,
+          3.001709,
+          2.979095,
+          4.859415,
+          2.996241,
+          2.910694,
+          2.871952,
+          2.931831,
+          2.803044,
+          2.837735,
+          5.716743,
+          15.517898,
+          4.38622,
+          4.658041,
+          4.504892,
+          4.663888,
+          4.702927,
+          3.475516
+        ],
+        "current": [
+          13.866594,
+          5.141104,
+          3.406934,
+          3.534903,
+          3.508141,
+          3.845601,
+          3.110202,
+          3.781971,
+          4.219003,
+          6.02725,
+          4.119005,
+          4.566806,
+          4.213583,
+          11.173059,
+          4.233985,
+          3.676914,
+          3.178157,
+          3.516908,
+          3.353162,
+          13.839646,
+          4.157265,
+          6.652903,
+          3.187303,
+          3.134822,
+          3.212015,
+          3.20088,
+          3.975584,
+          3.594155,
+          3.669956,
+          5.389449,
+          3.556558,
+          3.294696,
+          3.344842,
+          3.17408,
+          3.045591,
+          2.989354,
+          3.104117,
+          5.081664,
+          3.140987,
+          3.285523,
+          4.053691,
+          20.994448,
+          3.803933,
+          4.095101,
+          3.651236,
+          3.7378,
+          3.530199,
+          3.667489,
+          3.055867,
+          5.861188,
+          4.771619,
+          4.799691,
+          4.621853,
+          4.517864,
+          4.434601,
+          4.415132,
+          4.20767,
+          6.643761,
+          4.356305,
+          14.427208,
+          4.54978,
+          4.326474,
+          4.300788,
+          3.91686
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "fixed/prompt/submissions-129-192",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 3.345335,
+        "current": 3.667525
+      },
+      "sample_counts": {
+        "baseline": 64,
+        "current": 64
+      },
+      "change_percent": 9.631023499888647,
+      "speedup": 0.9121505647541598,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          5.688255,
+          3.450849,
+          3.266758,
+          3.286056,
+          3.667786,
+          8.88161,
+          3.292645,
+          3.361985,
+          3.380631,
+          3.71106,
+          3.675928,
+          3.923876,
+          4.082854,
+          15.99358,
+          3.457659,
+          3.205903,
+          3.118489,
+          3.198622,
+          3.015655,
+          3.066925,
+          4.538474,
+          3.117959,
+          3.08446,
+          3.044603,
+          3.011556,
+          3.088986,
+          3.138439,
+          3.006161,
+          4.950773,
+          3.149025,
+          3.643128,
+          3.542354,
+          3.223877,
+          8.37523,
+          2.896142,
+          3.053847,
+          14.086003,
+          3.207813,
+          3.186592,
+          3.241164,
+          3.193187,
+          5.359068,
+          2.88795,
+          3.159423,
+          3.345335,
+          3.645578,
+          3.273629,
+          3.240556,
+          5.349384,
+          3.770634,
+          3.453154,
+          3.34314,
+          3.367516,
+          3.394599,
+          3.284473,
+          3.197459,
+          5.525073,
+          3.479695,
+          3.562595,
+          12.690803,
+          4.029308,
+          9.659636,
+          3.388721,
+          3.3369
+        ],
+        "current": [
+          3.827798,
+          5.537708,
+          3.768736,
+          3.582187,
+          3.290477,
+          11.744078,
+          4.46132,
+          4.453645,
+          4.284582,
+          4.306085,
+          4.089979,
+          4.234095,
+          4.136073,
+          17.378138,
+          4.692979,
+          4.60088,
+          4.456106,
+          4.662473,
+          4.863299,
+          4.269797,
+          4.122275,
+          6.827163,
+          3.233295,
+          3.600549,
+          3.464565,
+          3.475872,
+          3.594017,
+          3.358007,
+          5.083399,
+          3.65987,
+          3.667525,
+          3.382562,
+          3.064458,
+          19.928347,
+          3.304701,
+          6.119535,
+          3.446904,
+          3.548523,
+          3.908001,
+          3.769219,
+          3.803206,
+          5.564564,
+          3.791363,
+          3.478537,
+          3.330783,
+          3.64554,
+          3.372675,
+          3.333468,
+          3.195519,
+          4.81549,
+          3.492464,
+          3.409408,
+          3.340059,
+          3.120357,
+          13.389462,
+          3.087613,
+          5.074048,
+          3.264575,
+          3.294,
+          3.255949,
+          3.417498,
+          8.87056,
+          3.148531,
+          3.036625
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "fixed/prompt/submissions-193-256",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 3.409454,
+        "current": 3.319928
+      },
+      "sample_counts": {
+        "baseline": 64,
+        "current": 64
+      },
+      "change_percent": -2.6258163330550977,
+      "speedup": 1.0269662474607884,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          3.169112,
+          3.294045,
+          3.468876,
+          2.974862,
+          5.041531,
+          3.101512,
+          3.059209,
+          2.766016,
+          3.098289,
+          3.409454,
+          3.403555,
+          2.894439,
+          5.199614,
+          3.358014,
+          3.001583,
+          3.269826,
+          3.309184,
+          3.242019,
+          13.563541,
+          10.121222,
+          3.494855,
+          2.99234,
+          3.012463,
+          2.980964,
+          3.212019,
+          3.108131,
+          4.868165,
+          3.066084,
+          3.156072,
+          3.063975,
+          2.986942,
+          3.003431,
+          3.624173,
+          3.838018,
+          6.74458,
+          3.76181,
+          3.721135,
+          3.770532,
+          3.584491,
+          3.551401,
+          14.125774,
+          3.241749,
+          5.221929,
+          3.70782,
+          3.895393,
+          3.659798,
+          9.054556,
+          3.140771,
+          3.181378,
+          3.307645,
+          3.015639,
+          3.191925,
+          3.050433,
+          5.631905,
+          4.300691,
+          3.7655,
+          3.559909,
+          3.999691,
+          4.159138,
+          4.571656,
+          3.649868,
+          6.980551,
+          4.445725,
+          4.482459
+        ],
+        "current": [
+          3.210219,
+          3.196746,
+          3.059555,
+          3.00948,
+          3.327105,
+          5.453994,
+          2.906178,
+          2.762575,
+          4.115103,
+          3.748085,
+          3.534048,
+          3.423029,
+          16.818011,
+          3.274214,
+          3.319928,
+          3.396467,
+          3.603449,
+          3.152653,
+          3.214112,
+          9.679472,
+          3.60292,
+          3.235528,
+          3.328854,
+          3.27776,
+          3.413551,
+          3.187844,
+          3.114386,
+          5.15468,
+          3.137572,
+          3.262885,
+          2.944453,
+          2.842168,
+          3.087961,
+          2.974049,
+          14.667006,
+          3.655594,
+          3.268857,
+          3.07821,
+          3.168728,
+          3.3907,
+          3.378503,
+          3.170721,
+          5.59487,
+          3.344896,
+          3.214821,
+          3.042524,
+          9.000037,
+          3.186941,
+          3.297643,
+          3.53156,
+          4.358745,
+          4.219656,
+          3.582431,
+          3.532106,
+          5.321384,
+          3.337289,
+          13.700328,
+          3.327499,
+          3.300782,
+          3.195486,
+          3.479658,
+          4.582405,
+          3.289,
+          3.297124
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "growing/prompt/startup",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 69.834115,
+        "current": 62.705305
+      },
+      "sample_counts": {
+        "baseline": 1,
+        "current": 1
+      },
+      "change_percent": -10.208205545384219,
+      "speedup": 1.1136875101715875,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          69.834115
+        ],
+        "current": [
+          62.705305
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "growing/prompt/submissions-1-64",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 5.086375,
+        "current": 4.882749
+      },
+      "sample_counts": {
+        "baseline": 64,
+        "current": 64
+      },
+      "change_percent": -4.003361922783921,
+      "speedup": 1.041703147141088,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          4.347293,
+          4.106435,
+          3.964095,
+          15.051458,
+          4.284679,
+          4.634307,
+          4.151932,
+          14.24556,
+          4.333226,
+          4.188054,
+          6.951139,
+          4.248074,
+          5.12682,
+          4.520089,
+          3.997746,
+          3.948724,
+          5.831386,
+          4.142669,
+          3.91951,
+          4.053022,
+          3.97161,
+          11.637638,
+          4.178834,
+          3.936424,
+          14.474032,
+          5.628617,
+          4.343797,
+          7.167723,
+          4.247414,
+          4.399447,
+          4.492004,
+          4.298584,
+          4.363916,
+          6.575326,
+          4.554705,
+          4.499457,
+          4.388068,
+          4.213101,
+          8.237894,
+          4.621751,
+          4.173198,
+          16.253368,
+          5.06284,
+          7.913394,
+          5.086375,
+          5.738354,
+          5.197854,
+          5.182753,
+          13.876214,
+          5.17883,
+          5.088215,
+          6.128025,
+          5.347043,
+          8.248859,
+          17.445769,
+          6.728458,
+          7.079608,
+          6.171348,
+          8.784452,
+          6.560198,
+          6.423278,
+          6.669505,
+          6.21131,
+          10.012356
+        ],
+        "current": [
+          4.453831,
+          4.302562,
+          4.217706,
+          25.967836,
+          4.100577,
+          4.265426,
+          4.96794,
+          5.565189,
+          4.359975,
+          3.709325,
+          7.531342,
+          4.036922,
+          3.882867,
+          4.048311,
+          4.027093,
+          3.748625,
+          3.698704,
+          5.946193,
+          4.00679,
+          14.350383,
+          4.476707,
+          11.058864,
+          3.969508,
+          3.910367,
+          4.005558,
+          4.080247,
+          3.796163,
+          6.79072,
+          4.108855,
+          3.927684,
+          4.253399,
+          3.977806,
+          3.804932,
+          6.739526,
+          4.016202,
+          4.075747,
+          4.072398,
+          4.963716,
+          5.794573,
+          8.270074,
+          4.946293,
+          4.254566,
+          4.824216,
+          5.543933,
+          10.147585,
+          5.20785,
+          4.480965,
+          6.446263,
+          6.790032,
+          24.70257,
+          5.716616,
+          5.332769,
+          5.001526,
+          5.579322,
+          9.408463,
+          5.425317,
+          5.099647,
+          5.265145,
+          4.882749,
+          7.987552,
+          5.783446,
+          7.25936,
+          5.938777,
+          15.447703
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "growing/prompt/submissions-65-128",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 7.880451,
+        "current": 7.09375
+      },
+      "sample_counts": {
+        "baseline": 64,
+        "current": 64
+      },
+      "change_percent": -9.982943869583094,
+      "speedup": 1.1109005814977972,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          5.707915,
+          5.295873,
+          13.28541,
+          7.290728,
+          10.48854,
+          6.504714,
+          6.867235,
+          6.178037,
+          7.577118,
+          5.459386,
+          6.00465,
+          5.928561,
+          5.604807,
+          13.453272,
+          16.454131,
+          5.614327,
+          5.947889,
+          8.74786,
+          5.273243,
+          5.146367,
+          5.474995,
+          5.544109,
+          9.058208,
+          5.617584,
+          6.678708,
+          7.65828,
+          22.568908,
+          7.311924,
+          5.670253,
+          5.783611,
+          8.633692,
+          5.660579,
+          7.779914,
+          12.67032,
+          5.24624,
+          5.655578,
+          7.186026,
+          22.024964,
+          8.074667,
+          8.072813,
+          12.093235,
+          5.76327,
+          6.648158,
+          8.012152,
+          11.937852,
+          8.514282,
+          8.459659,
+          18.776875,
+          18.438387,
+          8.330368,
+          6.414936,
+          12.238267,
+          8.746495,
+          8.687341,
+          8.890199,
+          21.88925,
+          8.492877,
+          8.572946,
+          8.736559,
+          9.398426,
+          7.880451,
+          8.657944,
+          19.688414,
+          8.804714
+        ],
+        "current": [
+          8.916486,
+          5.404552,
+          5.214651,
+          5.510784,
+          4.963489,
+          9.397963,
+          7.00427,
+          7.071147,
+          7.307301,
+          7.136626,
+          7.183468,
+          15.610482,
+          7.09375,
+          16.006729,
+          7.172931,
+          7.109855,
+          5.106052,
+          8.00833,
+          5.545607,
+          5.513714,
+          5.518074,
+          5.167673,
+          8.847847,
+          16.261568,
+          5.643007,
+          5.760553,
+          8.214526,
+          5.683197,
+          5.55583,
+          5.643803,
+          5.873455,
+          9.11682,
+          7.702451,
+          15.151059,
+          16.363812,
+          5.434416,
+          5.241829,
+          9.031761,
+          7.622564,
+          7.605813,
+          7.087778,
+          10.783029,
+          7.315598,
+          5.992912,
+          6.338565,
+          19.902388,
+          7.354508,
+          6.820771,
+          16.287597,
+          7.673134,
+          5.993444,
+          6.042353,
+          6.711886,
+          6.132319,
+          7.182109,
+          9.120115,
+          17.157752,
+          8.470982,
+          6.99761,
+          9.762618,
+          6.83695,
+          6.691484,
+          6.092712,
+          15.035363
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "growing/prompt/submissions-129-192",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 9.679455,
+        "current": 8.806691
+      },
+      "sample_counts": {
+        "baseline": 64,
+        "current": 64
+      },
+      "change_percent": -9.016664677918328,
+      "speedup": 1.099102375682308,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          8.944611,
+          8.736286,
+          13.42218,
+          6.376922,
+          7.202014,
+          12.15373,
+          8.87259,
+          9.110534,
+          9.132286,
+          23.361976,
+          8.806662,
+          9.063961,
+          9.480034,
+          14.519848,
+          9.439964,
+          12.229953,
+          22.736648,
+          6.698663,
+          6.927213,
+          11.399119,
+          7.360623,
+          7.058998,
+          8.446599,
+          14.641166,
+          10.79096,
+          24.607574,
+          17.223648,
+          9.679455,
+          19.824077,
+          10.336683,
+          10.13475,
+          10.17705,
+          19.588242,
+          6.782157,
+          9.045955,
+          11.177601,
+          8.853321,
+          9.990856,
+          13.937997,
+          7.401822,
+          19.803263,
+          14.148667,
+          9.252795,
+          8.682144,
+          21.28017,
+          7.938263,
+          8.313576,
+          11.501884,
+          15.849964,
+          7.974683,
+          11.542968,
+          8.405428,
+          8.74702,
+          13.659967,
+          8.982559,
+          8.769283,
+          12.68423,
+          19.658851,
+          10.094049,
+          14.846557,
+          16.101108,
+          8.82316,
+          12.448708,
+          8.696252
+        ],
+        "current": [
+          6.42169,
+          6.940125,
+          21.050793,
+          6.504809,
+          6.851543,
+          6.206547,
+          9.617397,
+          6.329852,
+          6.134759,
+          9.594364,
+          6.843343,
+          6.303312,
+          6.202259,
+          24.508296,
+          6.03335,
+          5.927995,
+          9.041253,
+          6.625717,
+          6.147674,
+          6.589183,
+          9.718423,
+          6.613664,
+          9.486935,
+          13.321698,
+          9.232931,
+          6.922872,
+          9.348329,
+          8.968858,
+          17.982567,
+          6.9937,
+          9.845281,
+          6.995608,
+          7.26018,
+          21.716153,
+          6.425455,
+          6.330173,
+          9.622649,
+          6.702826,
+          6.846159,
+          10.145084,
+          7.048554,
+          7.594644,
+          12.777826,
+          19.367879,
+          18.875701,
+          8.97717,
+          10.432426,
+          8.806691,
+          9.003525,
+          12.989022,
+          8.945626,
+          17.882432,
+          12.861108,
+          9.456963,
+          9.03525,
+          10.982492,
+          7.194383,
+          6.775702,
+          11.895256,
+          7.485553,
+          27.903136,
+          14.375495,
+          7.801136,
+          8.611938
+        ]
+      }
+    },
+    {
+      "group": "session",
+      "scope": "growing/prompt/submissions-193-256",
+      "metric": "wall_ms",
+      "role": "core",
+      "status": "complete",
+      "p50": {
+        "baseline": 11.298565,
+        "current": 9.692381
+      },
+      "sample_counts": {
+        "baseline": 64,
+        "current": 64
+      },
+      "change_percent": -14.21582298283013,
+      "speedup": 1.1657161434326613,
+      "change_method": "ratio of p50s (unpaired)",
+      "samples_ms": {
+        "baseline": [
+          17.696068,
+          10.673374,
+          7.755121,
+          7.574999,
+          12.360369,
+          7.348042,
+          8.054373,
+          11.77192,
+          7.634838,
+          7.767619,
+          22.076465,
+          8.974618,
+          23.048643,
+          9.410302,
+          8.27999,
+          10.789912,
+          8.792433,
+          18.256215,
+          14.405676,
+          8.418721,
+          8.883175,
+          14.593774,
+          9.147146,
+          13.655128,
+          10.819156,
+          20.279954,
+          14.645836,
+          10.272034,
+          20.751919,
+          10.188892,
+          8.331819,
+          12.224645,
+          20.16926,
+          12.30402,
+          8.054938,
+          8.475958,
+          11.156236,
+          7.888984,
+          11.298565,
+          7.841408,
+          7.987613,
+          22.32248,
+          8.306633,
+          12.554223,
+          15.26871,
+          8.786249,
+          12.679062,
+          8.803863,
+          21.273823,
+          8.721302,
+          13.946241,
+          11.368848,
+          12.078721,
+          18.132715,
+          11.864607,
+          27.374176,
+          11.855881,
+          10.98238,
+          16.605517,
+          21.708286,
+          15.196704,
+          19.975477,
+          13.489368,
+          9.772688
+        ],
+        "current": [
+          15.479291,
+          8.662582,
+          9.692381,
+          25.663384,
+          9.357716,
+          9.789019,
+          15.992082,
+          10.137242,
+          8.975319,
+          13.078205,
+          19.614729,
+          9.682667,
+          23.686459,
+          8.345157,
+          9.049582,
+          12.878128,
+          10.146195,
+          22.777403,
+          7.407526,
+          7.543027,
+          10.816856,
+          7.618245,
+          7.621843,
+          11.386291,
+          7.912455,
+          7.827575,
+          11.764348,
+          18.621789,
+          20.253767,
+          8.101503,
+          7.978415,
+          12.644227,
+          8.586116,
+          12.543912,
+          8.225932,
+          16.572917,
+          11.471268,
+          8.501846,
+          8.78743,
+          11.251501,
+          8.489347,
+          11.852507,
+          8.706665,
+          9.203427,
+          30.426491,
+          8.549681,
+          11.375226,
+          8.034941,
+          8.234129,
+          12.382965,
+          8.844402,
+          23.857429,
+          9.271382,
+          8.915999,
+          12.506114,
+          8.086065,
+          10.783151,
+          8.701092,
+          9.213462,
+          30.953428,
+          8.853574,
+          11.872641,
+          10.1696,
+          9.805871
+        ]
+      }
+    }
+  ]
+}

@@ -67,6 +67,18 @@ def catalog() -> dict[str, Task]:
         ),
         python("cli", "tests/Msync.EndToEnd/journeys.py", "--binary", "{binary}"),
         python(
+            "source-cache", "tests/Msync.EndToEnd/source_cache_journey.py",
+            "--binary", "{binary}", memory_mib=1024,
+        ),
+        python(
+            "numeric-readiness", "tests/Msync.EndToEnd/recurrence_readiness_journey.py",
+            "--binary", "{binary}", memory_mib=1024,
+        ),
+        python(
+            "ssh-selection", "tests/IO/remote_selection_manifest.py",
+            "{binary}", memory_mib=1024, timeout=600,
+        ),
+        python(
             "lsp",
             "tests/Msync.EndToEnd/lsp_journey.py",
             "--binary",

@@ -15,6 +15,8 @@ the shipped standard-library fixture with the staged executable.
 | Journey | Retained behavior |
 | --- | --- |
 | `object_locality_journey.py` | Shared field/capture locations, fresh namespace identity, nullable and mixed carriers, exact IEEE/order behavior, singleton initialization, and snapshots retaining the original instances after producer replacement. |
+| `source_cache_journey.py` | Fresh-process source cache hits, local origin/content/level changes, context binding, fail-and-recover diagnostics, and storage failure. |
+| `recurrence_readiness_journey.py` | Numeric loop input readiness, operand demand order, skipped casts, source and detached diagnostics, and REPL recovery with a retained failing cast. |
 | `loop_continuation_journey.py` | Zero/nonzero loops, reference fields, metadata after release/acquire, publication before subsequent reads, and a selected mid-loop failure preserving completed members. |
 | `affine_scan_journey.py` | Independent and dependent scans, shared namespaces, opaque observations, repeated lazy effects, indirect indexing and floating-point reduction order. |
 | `hir_semantic_journey.py` | Higher-order/recursive/captured source semantics, aliases and typed snapshots, source-free artifacts, negative typing and analysis without effects. |
