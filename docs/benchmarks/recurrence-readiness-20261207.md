@@ -276,3 +276,24 @@ The [checked timing driver](../../tests/Performance/Hpir/recurrence_pairs.py)
 takes the two binary paths, CPU, iteration count, route, cache mode, balanced
 block count and output directory. Both the packaged 0.9.9 binary and the
 same-toolchain control produce byte-identical original bound artifacts.
+
+## Windows x86-64 release measurement
+
+On the GitHub-hosted Windows Server 2025 x64 runner, the packaged 0.9.10
+build of `0823cb8a` ran the unchanged eight-million-step source fixture
+against the executable from the published 0.9.9 Windows ZIP (archive SHA-256
+`5db19ad312e4e34dae0b515f5f9e32fd0b74daefc6e0f4aff0510cabe8560fc2`).
+Both disk caches were off, the execution tier used its default policy,
+and every sample used a fresh process. One warm-up per binary preceded
+six shuffled A/A′/B blocks; all three lines of output matched the
+independent recurrence oracle in every arm.
+
+| Fresh source invocation | 0.9.9 p50 | 0.9.10 p50 | Paired wall speedup | Same-binary A/A′ |
+|---|---:|---:|---:|---:|
+| Eight million iterations | 2,490.90 ms | 67.77 ms | 36.85× | 0.992× |
+
+The six individual speedups ranged from 35.09× to 38.58×. This measures
+one Windows CPU workload including startup and compilation, separately
+from the Linux whole-product matrix. The later change to the Windows
+path test updates its platform-specific expected text; it does not change
+this product code. [Windows job and benchmark output](https://github.com/kleedaisuki/msync/actions/runs/47838050046/job/146694190283).
