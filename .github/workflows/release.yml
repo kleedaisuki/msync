@@ -223,6 +223,9 @@ jobs:
 
           windows: bool = os.name == 'nt'
           binary: Path = Path('artifacts/package') / f"msync-{os.environ['PACKAGE_VERSION']}-{os.environ['PACKAGE_NAME']}" / 'bin' / ('msync.exe' if windows else 'msync')
+          for journey in ('recurrence_readiness_journey', 'source_cache_journey'):
+              subprocess.run([sys.executable, f'tests/Msync.EndToEnd/{journey}.py',
+                              '--binary', str(binary.resolve())], check=True)
           subprocess.run([sys.executable, 'tests/HpirPipeline/cli_journey.py',
                           '--cli', str(binary.resolve())], check=True)
           if windows:
