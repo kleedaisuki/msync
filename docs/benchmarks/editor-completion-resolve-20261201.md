@@ -146,3 +146,111 @@ The evidence directory retains all arm hashes, observations and SQLite traces,
 the clone-only and selector images, both Native publication logs, complete role
 reruns and compatibility receipts. Python infrastructure passes Ruff and strict
 mypy. No additional cache, document history or mutable query index is retained.
+
+## Completion on one receiver in a populated file (2026-12-07)
+
+A member request selects a receiver from a revision, but used to run a second
+query to describe *every* visible binding, recursively rendering its fields.
+The client only reads the receiver's members for a normal lexical member
+request. The producer now retains a revision-local, synchronized lazy lexical
+list for such contexts. Callers that subsequently ask for bindings still see
+the same contents. This is query selection, not a cache shared between offsets
+or generations. It matches the distinction between changed inputs and demanded
+outputs in [Adapton](https://matthewhammer.org/adapton/).
+
+The probe ends a document with `setting_0::` after 256 or 400 object-binding
+declarations, each with a Boolean and a numeric field. Its LSP requests check the
+two labels and compare every returned JSON field between executables; comparison
+orders items by label because the reference's response order varies across
+fresh processes. Each of 13 randomized paired blocks starts fresh servers.
+The warm statistic compares within-block median request round trips. Open
+through the first response includes parsing, analysis and LSP overhead.
+
+| Measurement | Control | Candidate | Median paired speedup |
+|---|---:|---:|---:|
+| 256 roots: warm LSP round trip | 1.889 ms | 0.154 ms | 12.31× |
+| 256 roots: open to first result | 57.52 ms | 50.98 ms | 1.03× |
+| 400 roots: warm LSP round trip | 3.132 ms | 0.207 ms | 17.20× |
+| 400 roots: open to first result | 121.83 ms | 118.62 ms | 1.03× |
+
+Linux x64 .NET 11 Native AOT: control `8bb3bea01f19…`, preliminary integrated
+candidate `0d419698848f…`, CPU 5, telemetry and config off; other build work
+was active. The 256 and 400 root tests used 12 and 16 repeated queries per
+session respectively. They measure a member access shape, not population
+frequency or ordinary global completion performance.
+
+A separate managed component used exactly the same 256 bindings, a single
+unchanged analyzed revision, .NET 11 tiering disabled, CPU 4 and 51 repeated
+context queries after three warm-ups. Median query elapsed time fell from
+1.0641 to 0.0024 ms, and thread-local allocated bytes from 582,352 to 3,408.
+Only the component omits JSON-RPC and the frontend. The much smaller wire
+gain and first-response gain illustrate their distinct denominators.
+
+The final worktree also requests summaries, rather than descendant trees,
+for the LSP's plain lexical completion items. The full public editor context,
+terminal descriptions, receiver member queries, paths and constraint handling
+continue to supply their existing contracts. Single-visibility queries consume
+their existing binding and value IDs directly, bypassing a multi-specialization
+intersection. A colored terminal prepares its flattened semantic bindings for the first
+visible keystroke. A colorless terminal uses context-driven completion on Tab
+and leaves the display projection dormant unless explicitly needed. A new accepted submission
+or reconciliation starts a new display scope. Colored typing and the complete
+paste→render→submit journey are separate controls from Enter→prompt.
+
+Reproduce the wire pairs with
+`tests/Performance/HirEditor/receiver_completion.py --baseline CONTROL --candidate CANDIDATE --rows 256 --output REPORT`.
+For the component, run the frozen-assembly HirEditor executable as
+`msync-hir-editor 256 51 --receiver`. Raw artifacts and hashes are under
+`artifacts/benchmarks/editor-receiver-20261207/`.
+
+### Integrated comparison and terminal attribution
+
+The integrated `e43040389ed4…` image and the same clean Native AOT control
+ran nine more randomized pairs per document size (16 requests per process).
+For 16 roots the ordinary warm member round trip measured 0.360 → 0.174 ms
+(1.89× paired). For 400 roots the same request measured 6.224 → 0.178 ms
+(37.48× paired); open to first result was 1.00× paired. The 400-root
+control times in this cohort are higher than in the initial screen. Do not
+pool these cohorts or extrapolate 37.48× to open, typing or all completions.
+Negotiated/unnegotiated completion responses, same-label receiver isolation,
+stale revision handling and source-effect isolation all passed the actual
+LSP response journey on this image.
+
+Three matched sessions per presentation mode each passed 96 consecutive
+numbered results in a growing REPL. Each measurement includes the paste,
+visible rendering, Enter, result and next prompt. Uncolored sessions measured
+1.28× (median within-pair wall ratio over session medians); colored sessions
+on this image measured 0.95×. The latter exposed a shift from prompt creation
+onto the next visible keystroke (0.27× render-only). The final source restores
+eager binding description for colored highlighting, while the uncolored
+prompt only requests these bindings when it actually uses them. In a separate
+two-command PTY trace with color disabled, descriptions/flatten passes
+changed from three each to zero; all three submissions, including the shell
+prelude, still executed. Counts are actual trace events rather than estimated
+work. The corrected qualified-completion test independently passes both
+images, using the current connection-first operator grammar, a real retained
+Connection alias, and the file-scope `$pwd` Connection (the interactive
+prelude's `pwd` binding is a function).
+
+### Final revision B
+
+Matched Native AOT image `343b650ed876…` was evaluated against the same
+`8bb3bea01f19…` control on CPU 11. Each randomized block added a fresh
+identical control process. With 400 roots the median paired warm
+JSON-RPC speedup was **21.84×** (A/A 0.998×; 13 blocks, 16 repeats per
+process; arm p50s 2.868 and 0.152 ms). Open through first result was 0.96×.
+With 16 roots the warm ratio was **2.23×** (A/A 1.058×; nine blocks,
+12 repeats; 0.331 and 0.151 ms); open through first result was 1.10×.
+Every reply's labels, descriptions, kinds and insertion edits matched the
+control. See `revision-b-{16,400}-aa.json`. These ratios include the
+language server and JSON-RPC, rather than only the isolated semantic query.
+
+On CPU 7, three paired 96-submission growing PTY sessions per presentation
+mode reached every expected integer with the same setup and source. Median
+paired paste-to-verified-result-and-next-prompt speedup was **1.47×** for
+NO_COLOR (1.35, 1.55, 1.47) and **1.02×** for default colored mode (0.99,
+1.02, 1.04). Colored paste-to-visible-render alone was 1.01×. Unlike the
+intermediate image, the added first-keystroke cost did not reproduce. These
+are interactive fixtures, not a 20× result for the full editor or REPL.
+Use `recheck-*.json` for render/submit samples; `revision-b-lsp.json` and
+`revision-b-qualified-terminal.json` capture the separate functional gates.

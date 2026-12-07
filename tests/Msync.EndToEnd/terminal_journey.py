@@ -343,12 +343,25 @@ def qualified_completion(binary: Path, directory: Path) -> dict[str, object]:
     terminal = Terminal(binary, directory)
     try:
         terminal.until(lambda: "> " in terminal.plain, "first prompt")
-        for index, qualifier in enumerate(("$local", "$pwd")):
-            terminal.key(b"./qual")
+        terminal.evaluate('let destination = $local; "ALIAS_READY"', "ALIAS_READY")
+        for index, qualifier in enumerate(("$local", "destination")):
+            start = len(terminal.plain)
+            terminal.key(b"let source = ./qual")
             terminal.key(b"\t")
-            terminal.key(b"\t")
+            terminal.until(
+                lambda start=start: "│>qualified input.txt" in terminal.plain[start:],
+                "selected path",
+            )
+            commit = len(terminal.plain)
+            terminal.send(b"\t")
+            terminal.until(
+                lambda commit=commit: 'input.txt"' in terminal.plain[commit:],
+                "inserted quoted path",
+            )
             marker = f"QUALIFIED_{index}"
-            terminal.key(f' @ {qualifier} -> ./result-{index}; "{marker}"'.encode())
+            terminal.key(
+                f'; {qualifier} @ source -> ./result-{index}; "{marker}"'.encode()
+            )
             terminal.send(b"\r")
             terminal.prompt(terminal.line(marker))
             assert (directory / f"result-{index}").read_text() == "QUALIFIED BYTES"
@@ -357,7 +370,26 @@ def qualified_completion(binary: Path, directory: Path) -> dict[str, object]:
         assert terminal.process.returncode == 0
     finally:
         terminal.finish(directory / "terminal.log")
-    return {"journeys": ["$local and $pwd completion with whitespace paths"]}
+    # The interactive shell prelude binds pwd to a function. Exercise the
+    # actual built-in Connection in a file scope, where that binding is absent.
+    source = directory / "pwd.msync"
+    source.write_text(
+        '$pwd @ ./"qualified input.txt" -> ./result-pwd', encoding="utf-8"
+    )
+    checked = subprocess.run(
+        [str(binary), "--no-config", "run", str(source)],
+        cwd=directory,
+        capture_output=True,
+        check=True,
+    )
+    assert not checked.stderr
+    assert (directory / "result-pwd").read_text() == "QUALIFIED BYTES"
+    return {
+        "journeys": [
+            "complete whitespace path, then qualify via local and retained alias",
+            "file-scoped pwd Connection",
+        ]
+    }
 
 
 def history_access(binary: Path, directory: Path) -> dict[str, object]:

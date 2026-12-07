@@ -72,13 +72,12 @@ internal sealed class EditorSemanticIndex(SemanticObservationView view,
         }
     }
 
-    public EditorContext At(int offset)
+    public EditorContext At(int offset, bool includeBindingMembers = true)
     {
         SemanticValuePresenter presenter = new(view, nativeMetadata, trace);
         var imports = ImportsAt(offset);
         if (imports.Length != 0)
-            return new(DescribeBindings(imports.Select(item => item.Bindings), presenter), null) { IsGlobalImport = true };
-        var contexts = ContextsAt(offset);
+            return new(DescribeBindings(imports.Select(item => item.Bindings), BindingPresenter()), null) { IsGlobalImport = true };
         var receivers = ReceiversAt(offset);
         var paths = PathOwnersAt(offset);
         SemanticConnectionView? endpoint = paths.Length == 0 ? null : paths[0].Endpoint;
@@ -98,9 +97,21 @@ internal sealed class EditorSemanticIndex(SemanticObservationView view,
                 || connection.Kind is ConnectionKind.Environment or ConnectionKind.SearchPath ? null : PathSemantics.Qualify(known, connection),
                 KnownText = null };
         }
-        return new(DescribeBindings(contexts.Select(item => item.Bindings), presenter), receiver,
+        // Member lists consume the receiver, while path disambiguation can also
+        // ask for lexical names. Keep the latter query on its immutable revision.
+        IReadOnlyList<SemanticMember> bindings = receiver is null ? Visible() : new DeferredBindings(Visible);
+        return new(bindings, receiver,
             receivers.Length == 0 ? EditorReceiverKind.Member : receivers[0].Kind,
             owner, paths.Length != 0);
+
+        IReadOnlyList<SemanticMember> Visible()
+        {
+            var contexts = ContextsAt(offset);
+            trace?.Metric("bindings.visibility_contexts", contexts.Length);
+            return DescribeBindings(contexts.Select(item => item.Bindings), BindingPresenter());
+        }
+
+        SemanticValuePresenter BindingPresenter() => includeBindingMembers ? presenter : new(view, nativeMetadata, trace, includeMembers: false);
     }
 
     public IReadOnlyList<SemanticMember> ConceptsAt(int offset)
@@ -194,6 +205,17 @@ internal sealed class EditorSemanticIndex(SemanticObservationView view,
     {
         var contexts = variants.ToArray();
         if (contexts.Length == 0) return [];
+        if (contexts.Length == 1)
+        {
+            var bindings = new List<SemanticMember>(contexts[0].Count);
+            foreach (var (name, value) in contexts[0])
+            {
+                if (name.StartsWith('$')) continue;
+                var member = presenter.Describe(name, value.Value);
+                bindings.Add(ParameterRole(member, value.IsParameter));
+            }
+            return bindings;
+        }
         return contexts[0].Where(pair => !pair.Key.StartsWith('$') && contexts.All(item => item.ContainsKey(pair.Key)))
             .Select(pair => Binding(pair.Key, contexts.Select(item => item[pair.Key]).ToArray(), presenter)).ToArray();
     }
@@ -206,9 +228,11 @@ internal sealed class EditorSemanticIndex(SemanticObservationView view,
     private static SemanticMember Binding(string name, IReadOnlyList<SemanticBindingView> bindings, SemanticValuePresenter presenter)
     {
         var member = presenter.Describe(name, bindings.Select(item => item.Value));
-        return bindings.All(item => item.IsParameter) && member.Type.StartsWith("Object", StringComparison.Ordinal)
-            ? member with { SemanticRole = "variable" } : member;
+        return ParameterRole(member, bindings.All(item => item.IsParameter));
     }
+
+    private static SemanticMember ParameterRole(SemanticMember member, bool parameter) =>
+        parameter && member.Type.StartsWith("Object", StringComparison.Ordinal) ? member with { SemanticRole = "variable" } : member;
 
     private static SemanticMember Concept(SemanticConceptView concept) =>
         new(concept.Name, "Type", concept.Signature, concept.Description, concept.Members,

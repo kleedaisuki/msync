@@ -73,7 +73,7 @@ internal sealed partial class LanguageServer(Func<string, string> format, Langua
     private static List<ProtocolCompletionItem> Completions(EditorDocument document, int offset, EditorContext? context = null,
         bool lazyDocumentation = false)
     {
-        context ??= document.Analysis?.At(offset);
+        context ??= document.Analysis?.At(offset, includeBindingMembers: false);
         if (document.Analysis?.IsTypePosition(offset) == true) return TypeCompletions(document.Source, offset, context);
         var span = Msync.Compiler.Syntax.NameSyntax.SpanAt(document.Source.Text, offset);
         var range = document.Source.ProtocolRange(span.Start, span.Length);

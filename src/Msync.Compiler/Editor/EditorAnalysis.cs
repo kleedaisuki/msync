@@ -64,10 +64,12 @@ public sealed record EditorAnalysis(IReadOnlyList<SemanticOccurrence> Occurrence
             if (span.Start <= offset && offset <= span.End) return true;
         return false;
     }
-    public EditorContext At(int offset)
+    public EditorContext At(int offset) => At(offset, includeBindingMembers: true);
+
+    internal EditorContext At(int offset, bool includeBindingMembers)
     {
-        if (preceding is { } prefix && offset < prefix.Boundary) return prefix.Projection.At(offset);
-        EditorContext context = SemanticContexts?.At(offset) ?? new(RecoveryBindings ?? [], null);
+        if (preceding is { } prefix && offset < prefix.Boundary) return prefix.Projection.At(offset, includeBindingMembers);
+        EditorContext context = SemanticContexts?.At(offset, includeBindingMembers) ?? new(RecoveryBindings ?? [], null);
         return IsTypePosition(offset) ? context with
         {
             IsTypePosition = true,

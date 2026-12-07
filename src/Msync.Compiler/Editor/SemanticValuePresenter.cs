@@ -8,7 +8,7 @@ namespace Msync.Compiler;
 internal readonly record struct NativePresentation(string Signature, string Description);
 
 internal sealed class SemanticValuePresenter(SemanticObservationView view,
-    Func<string, NativePresentation?>? nativeMetadata = null, CompilationTrace? trace = null)
+    Func<string, NativePresentation?>? nativeMetadata = null, CompilationTrace? trace = null, bool includeMembers = true)
 {
     private enum ValueKind : byte { Value, Type, RuntimeType }
     private readonly record struct ValueKey(ValueKind Kind, int Id, bool Nullable = false, TypeRef? RuntimeType = null);
@@ -51,6 +51,10 @@ internal sealed class SemanticValuePresenter(SemanticObservationView view,
             return Present(name, new ValueKey(ValueKind.Value, first.Value));
         return DescribeMany(name, first, iterator, more);
     }
+
+    internal SemanticMember Describe(string name, SemanticValueId id) => view.Value(id).Alternatives.IsDefaultOrEmpty
+        ? Present(name, new ValueKey(ValueKind.Value, id.Value))
+        : Describe(name, [id]);
 
     private SemanticMember DescribeMany(string name, SemanticValueId first,
         IEnumerator<SemanticValueId> remaining, bool more)
@@ -95,7 +99,7 @@ internal sealed class SemanticValuePresenter(SemanticObservationView view,
             KnownText = variants.All(item => item.KnownText == first.KnownText) ? first.KnownText : null,
             SemanticRole = variants.All(item => item.SemanticRole == first.SemanticRole) ? first.SemanticRole : "variable"
         };
-        if (!expandingGroups.Add(values)) return result;
+        if (!includeMembers || !expandingGroups.Add(values)) return result;
         try { return result with { Members = CommonFields(values) }; }
         finally { expandingGroups.Remove(values); }
     }
@@ -112,7 +116,7 @@ internal sealed class SemanticValuePresenter(SemanticObservationView view,
             Signature(name, key, value, native), unknown ? UnknownDescription : value?.Documentation ?? native?.Description ?? Description(type),
             Endpoint: Connection(value?.Connection), SemanticRole: Role(value, type, unknown),
             KnownPath: Path(value?.Path), KnownText: value?.Text);
-        if (!HasFields(key, type, value))
+        if (!includeMembers || !HasFields(key, type, value))
         {
             descriptions[(key, name)] = result;
             return result;

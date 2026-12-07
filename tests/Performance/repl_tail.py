@@ -125,12 +125,12 @@ def load_terminal() -> type[PromptTerminal]:
 
 
 def prompt_samples(
-    binary: Path, directory: Path, case: str, count: int
+    binary: Path, directory: Path, case: str, count: int, *, no_color: bool = False
 ) -> tuple[list[Sample], float]:
     terminal_type = load_terminal()
     started = time.perf_counter_ns()
     terminal = terminal_type(
-        binary, directory, ("--no-config", "--no-telemetry", "repl"), no_color=False
+        binary, directory, ("--no-config", "--no-telemetry", "repl"), no_color=no_color
     )
     samples: list[Sample] = []
     segments: list[bytes] = []
@@ -250,6 +250,9 @@ def main() -> None:
     parser.add_argument("--case", choices=("fixed", "growing"), required=True)
     parser.add_argument("--submissions", type=int, default=1024)
     parser.add_argument("--window", type=int, default=256)
+    parser.add_argument(
+        "--no-color", action="store_true", help="Run the real PTY with NO_COLOR=1."
+    )
     parser.add_argument("--output", type=Path, required=True)
     options = parser.parse_args()
     binary = options.binary.resolve()
@@ -264,8 +267,17 @@ def main() -> None:
         before = time.perf_counter_ns()
         after = time.perf_counter_ns()
         clock_deltas.append(float(after - before))
-    run = prompt_samples if options.mode == "prompt" else burst_samples
-    samples, startup_ms = run(binary, directory, options.case, options.submissions)
+    samples, startup_ms = (
+        prompt_samples(
+            binary,
+            directory,
+            options.case,
+            options.submissions,
+            no_color=options.no_color,
+        )
+        if options.mode == "prompt"
+        else burst_samples(binary, directory, options.case, options.submissions)
+    )
     report = {
         "binary": str(binary),
         "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
@@ -278,12 +290,16 @@ def main() -> None:
         },
         "mode": options.mode,
         "case": options.case,
-        "presentation": "Native default colors, lexical highlighting and hints"
+        "presentation": (
+            "Uncolored interactive PTY"
+            if options.no_color
+            else "Native default colors, lexical highlighting and hints"
+        )
         if options.mode == "prompt"
         else "Redirected stdout; NO_COLOR=1",
         "presentation_environment": {
             "TERM": "xterm-256color",
-            "NO_COLOR": None,
+            "NO_COLOR": "1" if options.no_color else None,
             "color_policy": "auto",
             "rows": 30,
             "columns": 120,

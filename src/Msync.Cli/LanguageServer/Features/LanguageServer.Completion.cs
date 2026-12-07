@@ -42,7 +42,8 @@ internal sealed partial class LanguageServer
     {
         EditorDocument document = work.Document!;
         int offset = Offset(document.Source, request.GetProperty("position"));
-        var insight = document.Analysis?.At(offset);
+        trace?.SetAttribute("completion.binding_shape", "root-summary");
+        var insight = document.Analysis?.At(offset, includeBindingMembers: false);
         if (insight?.IsGlobalImport == true || insight?.IsTypePosition == true)
             return Completions(document, offset, insight, completionResolveDocumentation);
         string? sourceFile = Uri.TryCreate(work.Uri, UriKind.Absolute, out var uri) && uri.IsFile ? uri.LocalPath : null;
@@ -67,7 +68,9 @@ internal sealed partial class LanguageServer
         if (context is null)
         {
             trace?.SetAttribute("completion.source", "names");
-            return items ?? (CompletionLiterals.Contains(literals, offset) ? [] : Completions(document, offset, insight, completionResolveDocumentation));
+            items ??= CompletionLiterals.Contains(literals, offset) ? [] : Completions(document, offset, insight, completionResolveDocumentation);
+            trace?.SetAttribute("completion.lexical_bindings", insight?.BindingsProjected == false ? "undemanded" : "projected");
+            return items;
         }
         trace?.SetAttribute("completion.source", context.Kind == SourceCompletionKind.Path ? "path" : "ssh");
         if (context.Kind == SourceCompletionKind.Path && insight is { Bindings.Count: > 0 })

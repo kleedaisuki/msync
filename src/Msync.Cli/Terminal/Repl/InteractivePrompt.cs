@@ -35,7 +35,7 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
         string? history = HistoryPath(historyDirectory, this.error);
         KeyBindings keys = new();
         completion = new(AuthenticateAsync);
-        callbacks = new(incomplete, names, color, keys, completion, ReportAsync, analyze, workingDirectory ?? (() => Environment.CurrentDirectory));
+        callbacks = new(incomplete, names, color, keys, completion, ReportAsync, analyze, BuildBindings, workingDirectory ?? (() => Environment.CurrentDirectory));
         prompt = new(history, callbacks, configuration: new PromptConfiguration(
             prompt: "> ", keyBindings: keys, completionBoxBorderFormat: color ? null : ConsoleFormat.None,
             selectedCompletionItemMarkSymbol: color ? null : new FormattedString(">"))
@@ -56,8 +56,7 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
 
     public async ValueTask<TerminalInput> ReadAsync()
     {
-        callbacks.Submission = null;
-        RefreshBindings();
+        callbacks.BeginSubmission();
         PromptResult result = await prompt.ReadLineAsync();
         TerminalInputKind kind = result is EndOfInputResult ? TerminalInputKind.EndOfInput
             : result.IsSuccess ? TerminalInputKind.Text : TerminalInputKind.Cancelled;
@@ -66,7 +65,7 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
         return new(kind, source, result.CancellationToken);
     }
 
-    private void RefreshBindings()
+    private IReadOnlyDictionary<string, SemanticMember> BuildBindings()
     {
         IReadOnlyList<SemanticMember> values;
         using (var describeSpan = telemetry?.Begin("repl.bindings.describe", TelemetryLevel.Phases))
@@ -82,9 +81,10 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
         using var flattenSpan = telemetry?.Begin("repl.bindings.flatten", TelemetryLevel.Phases);
         try
         {
-            int count = callbacks.RefreshBindings(values);
-            flattenSpan?.SetMetric("bindings.flattened", count);
+            var result = Callbacks.Flatten(values);
+            flattenSpan?.SetMetric("bindings.flattened", result.Count);
             flattenSpan?.Complete();
+            return result;
         }
         catch (Exception failure) { flattenSpan?.Fail(failure); throw; }
     }
@@ -118,25 +118,28 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
     private sealed class EndOfInputResult() : KeyPressCallbackResult("", null);
 
     private sealed partial class Callbacks(Func<string, bool> incomplete, Func<IReadOnlyCollection<string>> names, bool color, KeyBindings keys, SourceCompletionService completion, Func<Exception, Task> report, Func<string, EditorAnalysis>? analyze,
-        Func<string> workingDirectory) : PromptCallbacks
+        Func<IReadOnlyDictionary<string, SemanticMember>> loadBindings, Func<string> workingDirectory) : PromptCallbacks
     {
         internal string? Submission { get; set; }
         private string? notice;
-        private IReadOnlyDictionary<string, SemanticMember> bindings = new Dictionary<string, SemanticMember>(StringComparer.Ordinal);
+        private IReadOnlyDictionary<string, SemanticMember>? bindings;
+        private IReadOnlyDictionary<string, SemanticMember> Bindings => bindings ??= loadBindings();
         private IReadOnlyDictionary<string, SemanticMember>? completionBindings;
         private EditorContext? insight;
-        private IReadOnlySet<string> boundNames = new HashSet<string>(StringComparer.Ordinal);
+        private IReadOnlySet<string>? boundNames;
 
-        internal int RefreshBindings(IReadOnlyList<SemanticMember> values)
+        internal void BeginSubmission()
         {
-            bindings = Flatten(values);
+            Submission = null;
+            // Highlighting consumes the view on the first keystroke. Prepare it
+            // at the prompt boundary rather than adding that cost to input echo.
+            bindings = color ? loadBindings() : null;
             completionBindings = null;
             insight = null;
-            boundNames = bindings.Values.Where(member => !member.IsConstraint).Select(member => member.Name).ToHashSet(StringComparer.Ordinal);
-            return bindings.Count;
+            boundNames = null;
         }
 
-        private static IReadOnlyDictionary<string, SemanticMember> Flatten(IReadOnlyList<SemanticMember> values)
+        internal static IReadOnlyDictionary<string, SemanticMember> Flatten(IReadOnlyList<SemanticMember> values)
         {
             Dictionary<string, SemanticMember> current = new(StringComparer.Ordinal);
             foreach (var value in EditorCompiler.BuiltinBindings) Add(value.Name, value);
@@ -169,7 +172,7 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
             {
                 insight = analyze(text).At(caret);
                 completionBindings = Flatten(insight.Bindings);
-                boundNames = completionBindings.Values.Where(member => !member.IsConstraint).Select(member => member.Name).ToHashSet(StringComparer.Ordinal);
+                boundNames = null;
             }
             if (key.ConsoleKeyInfo.Key == ConsoleKey.Enter && key.ConsoleKeyInfo.Modifiers == 0 && incomplete(text))
                 key = new(new ConsoleKeyInfo('\n', ConsoleKey.Enter, shift: true, alt: false, control: false));
@@ -220,7 +223,8 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
             return SourceCompletion.Find(text, caret, includeBarePaths: true,
                 receiverPath: path, unknownPathReceiver: unknown, physicalEndpoint: insight?.PhysicalEndpoint,
                 unknownPhysicalOwner: insight?.HasPhysicalOwner == true && insight.PhysicalEndpoint is null,
-                boundNames: boundNames);
+                boundNames: boundNames ??= (completionBindings ?? Bindings).Values.Where(member => !member.IsConstraint)
+                    .Select(member => member.Name).ToHashSet(StringComparer.Ordinal));
         }
 
         protected override async Task<IReadOnlyList<CompletionItem>> GetCompletionItemsAsync(string text, int caret, TextSpan spanToBeReplaced, CancellationToken cancellationToken)
@@ -257,7 +261,7 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
             string prefix = text[spanToBeReplaced.Start..caret];
             SourceCompletionContext? sourceContext = FindSource(text, caret);
             if (sourceContext is null && PromptSyntax.InsideLiteral(text, caret)) return [];
-            IReadOnlyDictionary<string, SemanticMember> symbols = completionBindings ?? bindings;
+            IReadOnlyDictionary<string, SemanticMember> symbols = completionBindings ?? Bindings;
             IReadOnlyList<SemanticMember>? members = insight?.Receiver?.Members;
             if (members is not null) symbols = members.ToDictionary(member => member.Name, StringComparer.Ordinal);
             IEnumerable<string> runtimeNames = symbols.Where(pair => !pair.Value.IsConstraint).Select(pair => pair.Key);
@@ -293,9 +297,10 @@ internal sealed partial class InteractivePrompt : IAsyncDisposable
         private static bool IsDelimiter(char character) => char.IsWhiteSpace(character) || "{}()[],;=|<>?\"@".Contains(character, StringComparison.Ordinal);
 
         protected override Task<PromptHint?> GetHintAsync(string text, int caret, CancellationToken cancellationToken) =>
-            Task.FromResult(!color ? null : notice is not null ? new PromptHint("  [" + notice + "]", Insertable: false) : PromptSyntax.Hint(text, caret, bindings));
+            Task.FromResult(!color ? null : notice is not null ? new PromptHint("  [" + notice + "]", Insertable: false)
+                : caret != 0 && caret == text.Length ? PromptSyntax.Hint(text, caret, Bindings) : null);
 
         protected override Task<IReadOnlyCollection<FormatSpan>> HighlightCallbackAsync(string text, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyCollection<FormatSpan>>(color ? PromptSyntax.Highlight(text, bindings) : []);
+            Task.FromResult<IReadOnlyCollection<FormatSpan>>(color && text.Length != 0 ? PromptSyntax.Highlight(text, Bindings) : []);
     }
 }
