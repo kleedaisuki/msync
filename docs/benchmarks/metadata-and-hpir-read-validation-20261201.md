@@ -118,3 +118,14 @@ Archives are under `dist/latency-followup-repro/{a,b}/`; the disposable typed
 driver and log are under `.temp/latency-continuation/`. This establishes
 same-payload archive reproducibility and local packaged behavior, not
 independent Native AOT build determinism or an older-glibc deployment floor.
+
+## Format-8 instruction emission, 2026-12-07
+
+Writing the physical instruction table now mirrors the existing bounded
+block reader. Each block contains at most 195 little-endian, 21-byte rows;
+the wire format and hashed execution identity bytes stay identical. On
+the frozen 13,926-instruction B+ object, encoding the complete object to an
+already allocated stream is 2.40× faster in the managed component experiment.
+The Native AOT CLI binding comparison is 1.06× paired wall / 1.01× CPU and
+uses integrated images; it is not a 2.40× application claim.
+[Component and end-to-end controls, fixtures and raw samples](../../artifacts/benchmarks/whole-product-20261207/wire-encoder/README.md).

@@ -77,7 +77,8 @@ public static partial class HpirArtifact
         writer.Write(program.TextLayout);
         writer.Write(program.PathAnchors);
         if (program.Stage == HpirStage.Executable) WriteContext(writer, program.Context);
-        WriteArray(writer, program.Functions, WriteFunction);
+        writer.Write(program.Functions.Count);
+        foreach (var function in program.Functions) WriteFunction(writer, function, trace);
         WriteEffects(writer, program);
         WriteContextChecks(writer, program.ContextChecks);
         WriteIteratorSelections(writer, program.IteratorSelections);
@@ -156,7 +157,7 @@ public static partial class HpirArtifact
         { ProcessArguments = ReadArray(input, static body => (HpirProcessArgument)body.ReadByte(), 1) };
     }
 
-    private static void WriteFunction(BinaryWriter writer, HpirFunction function)
+    private static void WriteFunction(BinaryWriter writer, HpirFunction function, CompilationTrace? trace)
     {
         WriteText(writer, function.Name);
         writer.Write(function.FrameBytes);
@@ -166,14 +167,15 @@ public static partial class HpirArtifact
             output.Write(parameter.Offset);
             output.Write((byte)parameter.Width);
         });
-        WriteArray(writer, function.Instructions, static (output, instruction) =>
+        if (trace is null) WriteInstructions(writer, function.Instructions);
+        else trace.Run("compiler.hpir.image.encode.instructions", (writer, function.Instructions, trace), static state =>
         {
-            output.Write((byte)instruction.Op);
-            output.Write(instruction.D);
-            output.Write(instruction.A);
-            output.Write(instruction.B);
-            output.Write(instruction.Immediate);
-        });
+            int count = state.Instructions.Length;
+            state.trace.Metric("encode.instructions", count);
+            state.trace.Metric("encode.instruction_bytes", (long)count * InstructionBytes);
+            state.trace.Metric("encode.instruction_blocks", (count + (long)InstructionsPerBlock - 1) / InstructionsPerBlock);
+            WriteInstructions(state.writer, state.Instructions);
+        }, attributes: new Dictionary<string, string> { ["function.name"] = function.Name });
         WriteArray(writer, function.Calls, static (output, call) =>
         {
             output.Write(call.Target);
