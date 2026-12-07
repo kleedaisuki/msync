@@ -68,11 +68,12 @@ public static class HpirTransformImports
         if ((uint)import.Binding >= (uint)program.Layouts.Count || import.Result != HpirWidth.U64
             || import.Arguments is not [HpirWidth.U64, HpirWidth.U64, HpirWidth.U64]) return false;
         var layout = program.Layouts[import.Binding];
-        if (layout.Alignment != sizeof(ulong) || layout.PointerOffsets.Count != 0) return false;
+        if (layout.Alignment != sizeof(ulong)) return false;
         return layout.Size switch
         {
-            sizeof(ulong) => layout.BorrowOffsets is [] or [0],
-            HpirPathImports.PathBytes => layout.BorrowOffsets is [HpirPathImports.Raw, HpirPathImports.Directory,
+            sizeof(ulong) => layout.PointerOffsets is [] && layout.BorrowOffsets is [] or [0]
+                || layout.PointerOffsets is [0] && layout.BorrowOffsets is [],
+            HpirPathImports.PathBytes => layout.PointerOffsets is [] && layout.BorrowOffsets is [HpirPathImports.Raw, HpirPathImports.Directory,
                 HpirPathImports.Home, HpirPathImports.Spelling, HpirPathImports.EndpointAddress],
             _ => false
         };

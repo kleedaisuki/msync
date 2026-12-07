@@ -123,6 +123,7 @@ internal static class HpirTransformChecks
         }
         Check("transform-record-stream", Records, 2, "row", $"{seen}\n{widths}\n{checksum}\n", rows, 10, 8176, rows,
             $"{seed}\n{rows}\n", collects: true);
+        CheckSnapshotOwners();
         CheckEmptyFront();
         CheckTextDemand();
         Console.WriteLine("PASS HPIR typed Range transforms: 0/2/1 compiled callbacks, records/GC, bounded live sensor demand");
@@ -203,6 +204,35 @@ internal static class HpirTransformChecks
                 && Sum(samples, "range_buffer_peak_capacity") == capacity, context + ": incorrect materialization growth work");
             Require(!collects || Sum(samples, "gc_collections") > 0, context + ": no real collection with retained records");
         }
+    }
+
+    private static void CheckSnapshotOwners()
+    {
+        const string source = """
+            let shared = object { n: 1 };
+            fn keep(i: Number) { global shared; shared };
+            let aliases = $std::ranges::materialize($std::ranges::transform($std::ranges::iota(0, 16384), keep));
+            fn fresh(i: Number) { object { n: i, ref: shared } };
+            let fresh_rows = $std::ranges::materialize($std::ranges::transform($std::ranges::iota(0, 65536), fresh));
+            let seen = 0;
+            for row in fresh_rows {
+                row::ref::n = row::ref::n + 1;
+                seen = seen + row::n;
+            };
+            $std::io::println(seen as String);
+            $std::io::println(shared::n as String);
+            $std::io::println($std::ranges::front(aliases)::n as String);
+            """;
+        HpirProgram program = Prepare("snapshot-owners.msync", source, 2);
+        var layouts = program.Imports.Where(import => import.Service == HpirService.RangeBufferGrow)
+            .Select(import => program.Layouts[import.Binding]).ToArray();
+        Require(layouts.Any(layout => layout.PointerOffsets is [0] && layout.BorrowOffsets is [])
+            && layouts.Any(layout => layout.PointerOffsets is [] && layout.BorrowOffsets is [0]),
+            "Snapshot element roots must distinguish returned heap allocations from unknown aliases.");
+        using var output = new StringWriter { NewLine = "\n" };
+        HpirExecutor.Run(program, new(Output: output));
+        Require(output.ToString() == "2147450880\n65537\n65537\n",
+            "Detached snapshots lost shared field identity across collection.");
     }
 
     private static void CheckEmptyFront()

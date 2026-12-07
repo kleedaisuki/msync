@@ -20,7 +20,46 @@ internal static unsafe class HpirHeapChecks
         CheckLeafMarks();
         CheckOffsetBackends();
         CheckAdjacentRetention();
+        CheckPrefixAndRandomOwners();
         Console.WriteLine("HPIR guest heap: exact/transitive and borrowed roots, coalesced reuse, slab pressure and release passed.");
+    }
+
+    private static void CheckPrefixAndRandomOwners()
+    {
+        const int length = 9000;
+        using var heap = new HpirHeap([new(17, 8, [])]);
+        var pointers = new nint[length];
+        for (int i = 0; i < length; ++i)
+        {
+            pointers[i] = heap.Allocate(0).Address;
+            *(int*)pointers[i] = i;
+        }
+        Require(heap.MarkBorrow(pointers[0] + 32) && !heap.MarkBorrow(pointers[0] + 33)
+            && heap.MarkBorrow(pointers[1] + 31) && !heap.MarkBorrow(pointers[1])
+            && heap.Mark(pointers[2]) && !heap.MarkBorrow(pointers[2] + 7),
+            "prefix resolves interior/padding/one-past, rejects the header, and observes exact marking");
+        foreach (nint value in pointers) heap.Mark(value);
+        var sparse = heap.Collect();
+        Require(sparse.IndexedObjects == 0 && sparse.PrefixMatches == 4 && sparse.PrefixHeaders <= HpirHeap.PrefixBudget
+            && sparse.IndexReason == HpirHeap.BorrowIndexReason.None, "sparse owner queries used only bounded prefix work");
+
+        var retained = new bool[length];
+        var random = new Random(7331);
+        for (int i = 0; i < length * 3; ++i)
+        {
+            int id = random.Next(length), displacement = random.Next(40);
+            bool live = displacement <= 32;
+            bool expected = live && !retained[id];
+            if (live) retained[id] = true;
+            Require(heap.MarkBorrow(pointers[id] + displacement) == expected, "random owner interval or mark identity");
+        }
+        var result = heap.Collect();
+        Require(result.LiveObjects == retained.Count(live => live) && result.IndexedObjects == length
+            && result.PrefixHeaders <= HpirHeap.PrefixBudget && result.IndexReason != HpirHeap.BorrowIndexReason.None,
+            "high-cardinality random owners retain exactly their reachable allocations using the full index");
+        for (int i = 0; i < length; ++i)
+            if (retained[i]) Require(*(int*)pointers[i] == i, "randomly retained payload");
+            else Require(!heap.MarkBorrow(pointers[i]), "free or released extents cannot acquire an owner");
     }
 
     private static void CheckAdjacentRetention()

@@ -32,7 +32,7 @@ public static partial class LlvmHpirLowerer
             int empty = BranchWhenZero(call, count);
             int data = Reserve(8, 8), zero = FormatImmediate(call, 0);
             transformBufferRoots.Add(code.Count, (output, -1));
-            EmitCall(call, ~geometry.TransformImport(HpirService.RangeBufferGrow, reference: true), data, [zero, zero, count]);
+            EmitCall(call, ~geometry.WordBufferImport(HpirReturnRoot.Borrowed), data, [zero, zero, count]);
             Copy(HpirWidth.U64, Indirect(output, HpirTransformImports.VectorData, call), data, call.Source);
             int source = Indirect(input, HpirTransformImports.VectorData, call);
             EmitCall(call, ~geometry.StringImport(operation).Index, ~output, [source, data, count], safepoint: false);

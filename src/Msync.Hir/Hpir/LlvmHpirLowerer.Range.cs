@@ -190,7 +190,7 @@ public static partial class LlvmHpirLowerer
             int snapshot = Location(call);
             InitializeWordSnapshot(call, snapshot);
             allocatedTransforms.Add(call);
-            CollectWords(call, snapshot, reference: false, available =>
+            CollectWords(call, snapshot, HpirReturnRoot.None, available =>
             {
                 AdvanceNumericCursor(call, cursor, value, available);
                 return (value, -1);

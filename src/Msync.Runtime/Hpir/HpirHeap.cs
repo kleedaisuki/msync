@@ -77,6 +77,10 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
         internal long BorrowOwnerEvictions { get; init; }
         internal long BorrowOwnerSearches { get; init; }
         internal int BorrowOwnerCapacity { get; init; }
+        internal int PrefixHeaders { get; init; }
+        internal int PrefixMatches { get; init; }
+        internal int PrefixAttempts { get; init; }
+        internal BorrowIndexReason IndexReason { get; init; }
     }
 
     internal static bool HasLayout(nint address, int layout) => address != 0 && ((Block*)address - 1)->Layout == layout;
@@ -445,7 +449,8 @@ internal sealed unsafe partial class HpirHeap(IReadOnlyList<HpirLayout> layouts)
                 ArrayTraceObjects = queued - lists, ListTraceObjects = lists,
                 BorrowOwnerProbes = borrowOwnerProbes, BorrowOwnerHits = borrowOwnerHits,
                 BorrowOwnerEvictions = borrowOwnerEvictions, BorrowOwnerSearches = borrowOwnerSearches,
-                BorrowOwnerCapacity = BorrowOwnerCacheCapacity
+                PrefixHeaders = prefixHeaders, PrefixAttempts = prefixAttempts, PrefixMatches = prefixMatches,
+                IndexReason = borrowIndexReason, BorrowOwnerCapacity = BorrowOwnerCacheCapacity
             };
     }
 

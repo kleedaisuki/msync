@@ -218,6 +218,11 @@ internal readonly struct HpirDiagnostics(HpirProgram program, RuntimeProfile.Hpi
         scope.SetMetric("gc.borrow_owner_cache_evictions", sweep.BorrowOwnerEvictions);
         scope.SetMetric("gc.borrow_owner_binary_searches", sweep.BorrowOwnerSearches);
         scope.SetMetric("gc.borrow_owner_cache_capacity", sweep.BorrowOwnerCapacity);
+        scope.SetMetric("gc.borrow_prefix_attempts", sweep.PrefixAttempts);
+        scope.SetMetric("gc.borrow_prefix_headers", sweep.PrefixHeaders);
+        scope.SetMetric("gc.borrow_prefix_matches", sweep.PrefixMatches);
+        scope.SetMetric("gc.borrow_prefix_header_budget", HpirHeap.PrefixBudget);
+        scope.SetAttribute("gc.borrow_index_reason", sweep.IndexReason.ToString());
         scope.SetMetric("gc.indexed_objects", sweep.IndexedObjects);
         scope.SetMetric("gc.workspace_bytes", sweep.TraceWorkspaceBytes);
         if (sweep.ProcessResultsReleased != 0)

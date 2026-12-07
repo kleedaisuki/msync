@@ -76,6 +76,7 @@ public sealed partial class RuntimeProfile
         private long reclaimedObjects, reclaimedBytes, releasedBytes, tracedEdges, workspacePeak, liveBytesPeak;
         private long inputResultsReleased;
         private long borrowCandidates, borrowMatches, borrowCacheHits, borrowAdjacentHits, borrowMarkSkips, indexedObjects, borrowAdjacentLeafHits;
+        private long prefixHeaders, prefixMatches, prefixAttempts;
         private long borrowOwnerProbes, borrowOwnerHits, borrowOwnerEvictions, borrowOwnerSearches;
         private long leafMarks, queuedMarks, traceKindClassifications, arrayTraceObjects, listTraceObjects;
         private int borrowOwnerCapacity;
@@ -326,6 +327,9 @@ public sealed partial class RuntimeProfile
             borrowOwnerEvictions += sweep.BorrowOwnerEvictions;
             borrowOwnerSearches += sweep.BorrowOwnerSearches;
             borrowOwnerCapacity = Math.Max(borrowOwnerCapacity, sweep.BorrowOwnerCapacity);
+            prefixHeaders += sweep.PrefixHeaders;
+            prefixMatches += sweep.PrefixMatches;
+            prefixAttempts += sweep.PrefixAttempts;
             indexedObjects += sweep.IndexedObjects;
             workspacePeak = Math.Max(workspacePeak, sweep.TraceWorkspaceBytes);
             liveBytesPeak = Math.Max(liveBytesPeak, sweep.LiveBytes);
@@ -386,6 +390,9 @@ public sealed partial class RuntimeProfile
             borrowOwnerEvictions += added.borrowOwnerEvictions;
             borrowOwnerSearches += added.borrowOwnerSearches;
             borrowOwnerCapacity = Math.Max(borrowOwnerCapacity, added.borrowOwnerCapacity);
+            prefixHeaders += added.prefixHeaders;
+            prefixMatches += added.prefixMatches;
+            prefixAttempts += added.prefixAttempts;
             indexedObjects += added.indexedObjects;
             textReused += added.textReused;
             textJoinItems += added.textJoinItems;
@@ -521,6 +528,9 @@ public sealed partial class RuntimeProfile
                 ["gc_borrow_owner_cache_evictions"] = (ulong)borrowOwnerEvictions,
                 ["gc_borrow_owner_binary_searches"] = (ulong)borrowOwnerSearches,
                 ["gc_borrow_owner_cache_capacity"] = (ulong)borrowOwnerCapacity,
+                ["gc_borrow_prefix_attempts"] = (ulong)prefixAttempts,
+                ["gc_borrow_prefix_headers"] = (ulong)prefixHeaders,
+                ["gc_borrow_prefix_matches"] = (ulong)prefixMatches,
                 ["gc_indexed_objects"] = (ulong)indexedObjects,
                 ["gc_workspace_peak_bytes"] = (ulong)workspacePeak, ["gc_live_peak_bytes"] = (ulong)liveBytesPeak
             }));

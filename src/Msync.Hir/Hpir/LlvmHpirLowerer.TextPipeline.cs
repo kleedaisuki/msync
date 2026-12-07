@@ -60,7 +60,7 @@ public static partial class LlvmHpirLowerer
 
         internal int TextPipelineBufferGrow(TextPipelineShape shape)
         {
-            if (!IsPathRecord(shape.Item)) return TransformImport(HpirService.RangeBufferGrow);
+            if (!IsPathRecord(shape.Item)) return WordBufferImport(HpirReturnRoot.None);
             if (pathBufferGrow >= 0) return pathBufferGrow;
             pathBufferGrow = Imports.Count;
             Imports.Add(HpirTransformImports.Grow(AddLayout(HpirPathImports.BorrowedRecord())));

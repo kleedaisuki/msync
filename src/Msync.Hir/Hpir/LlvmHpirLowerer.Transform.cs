@@ -113,16 +113,44 @@ public static partial class LlvmHpirLowerer
             value is LlvmCallInstruction { ArgumentCount: 1 } call && NativeRangeCall(call, "ranges.materialize")
                 ? TransformCallback(call.GetArgument(0))?.ReturnType : null;
 
-        internal int TransformImport(HpirService service, HpirFutureInput count = HpirFutureInput.Ready, bool reference = false)
+        internal HpirReturnRoot SnapshotResultRoot(LlvmFunction callback)
         {
-            var key = (service, (int)count | (reference ? 4 : 0));
+            if (!IsGuestPointer(callback.ReturnType)) return HpirReturnRoot.None;
+            if (!IsRecordResult(callback)) return HpirReturnRoot.Borrowed;
+            bool returned = false;
+            foreach (var block in callback.BasicBlocks)
+            {
+                if (block.LastInstruction is not LlvmReturnInstruction ret) continue;
+                if (ret.ReturnValue is not LlvmHeapAllocInst) return HpirReturnRoot.Borrowed;
+                returned = true;
+            }
+            return returned ? HpirReturnRoot.Exact : HpirReturnRoot.Borrowed;
+        }
+
+        internal int WordBufferImport(HpirReturnRoot root)
+        {
+            var key = (HpirService.RangeBufferGrow, (int)root);
+            if (transformImports.TryGetValue(key, out int index)) return index;
+            var layout = root == HpirReturnRoot.Exact ? new HpirLayout(sizeof(ulong), 8, [0])
+                : HpirTransformImports.ElementLayout(root == HpirReturnRoot.Borrowed);
+            index = Imports.Count;
+            Imports.Add(HpirTransformImports.Grow(AddLayout(layout)));
+            transformImports.Add(key, index);
+            return index;
+        }
+
+        internal HpirReturnRoot WordRoot(LlvmType type) =>
+            IsGuestPointer(type) ? HpirReturnRoot.Borrowed : HpirReturnRoot.None;
+
+        internal int TransformImport(HpirService service, HpirFutureInput count = HpirFutureInput.Ready)
+        {
+            var key = (service, (int)count);
             if (transformImports.TryGetValue(key, out int index)) return index;
             HpirImport import = service switch
             {
                 HpirService.RangeTransform => HpirTransformImports.Capture(TransformLayout()),
                 HpirService.RangeTransformTake => HpirTransformImports.Take(TransformLayout(), count),
                 HpirService.RangeTransformOpen => HpirTransformImports.Open(),
-                HpirService.RangeBufferGrow => HpirTransformImports.Grow(AddLayout(HpirTransformImports.ElementLayout(reference))),
                 HpirService.AllocateObject => new(service, materializedLayout >= 0 ? materializedLayout
                     : materializedLayout = AddLayout(HpirTransformImports.VectorLayout()), HpirWidth.U64, []),
                 _ => throw new ArgumentOutOfRangeException(nameof(service))
@@ -163,6 +191,7 @@ public static partial class LlvmHpirLowerer
         private readonly Dictionary<LlvmCallInstruction, TransformCursor> transformCursors = [];
         private readonly Dictionary<int, (int Vector, int Item)> transformBufferRoots = [];
         private readonly HashSet<LlvmValue> allocatedTransforms = [];
+        private int exactSnapshotSites, borrowedSnapshotSites;
         private int transformPlans, transformWindows, transformOpens, transformCallbacks, transformSnapshots,
             transformCloseElisions, emptySnapshotTransforms;
 
@@ -397,7 +426,10 @@ public static partial class LlvmHpirLowerer
             if (scratch < 0) allocatedTransforms.Add(call);
             ++transformSnapshots;
             if (cursor.Empty) return;
-            CollectWords(call, snapshot, geometry.IsGuestPointer(cursor.Callback.ReturnType), available =>
+            var resultRoot = geometry.SnapshotResultRoot(cursor.Callback);
+            if (resultRoot == HpirReturnRoot.Exact) ++exactSnapshotSites;
+            if (resultRoot == HpirReturnRoot.Borrowed) ++borrowedSnapshotSites;
+            CollectWords(call, snapshot, resultRoot, available =>
             {
                 int input = PullTransformInput(call, cursor, available, snapshot);
                 return (input, cursor.Indexed.HasValue || cursor.Zip is not null ? input : -1);
@@ -415,13 +447,13 @@ public static partial class LlvmHpirLowerer
             EmitCall(site, ~geometry.TransformImport(HpirService.AllocateObject), snapshot, []);
         }
 
-        private void CollectWords(LlvmInstruction call, int snapshot, bool reference,
+        private void CollectWords(LlvmInstruction call, int snapshot, HpirReturnRoot root,
             Func<int, (int Input, int Root)> pullItem, Func<LlvmInstruction, int, int, int> project) =>
-            CollectItems(call, snapshot, sizeof(ulong), [], pullItem, project, reference: reference);
+            CollectItems(call, snapshot, sizeof(ulong), [], pullItem, project, rootKind: root);
 
         private void CollectItems(LlvmInstruction call, int snapshot, int elementBytes, Geometry.Leaf[] leaves,
             Func<int, (int Input, int Root)> pullItem, Func<LlvmInstruction, int, int, int> project,
-            int growImport = -1, bool reference = false)
+            int growImport = -1, HpirReturnRoot rootKind = HpirReturnRoot.None)
         {
             var source = call.Source;
             int data = Reserve(8, 8), length = Reserve(8, 8), capacity = Reserve(8, 8);
@@ -448,7 +480,7 @@ public static partial class LlvmHpirLowerer
             transformBufferRoots.Add(grow, (snapshot, leaves.Length == 0 ? root : -1));
             if (leaves.Length != 0) RecordPipelineRoots(grow, item: root, leaves: leaves);
             RangeSourcePoint(source);
-            if (growImport < 0) growImport = geometry.TransformImport(HpirService.RangeBufferGrow, reference: reference);
+            if (growImport < 0) growImport = geometry.WordBufferImport(rootKind);
             EmitCall(call, ~growImport, data, [data, length, capacity]);
             Copy(HpirWidth.U64, Indirect(snapshot, HpirTransformImports.VectorData, call), data, source);
 
@@ -475,6 +507,8 @@ public static partial class LlvmHpirLowerer
             trace?.Metric("range.transform.compiled_callback_sites", transformCallbacks);
             trace?.Metric("range.transform.materializations", transformSnapshots);
             trace?.Metric("range.transform.resource_free_closes", transformCloseElisions);
+            trace?.Metric("range.transform.snapshot_exact_root_sites", exactSnapshotSites);
+            trace?.Metric("range.transform.snapshot_borrowed_root_sites", borrowedSnapshotSites);
             ReportVectorTransforms(trace);
             ReportSortedRanges(trace);
             ReportSnapshotSorts(trace);

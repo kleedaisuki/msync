@@ -90,7 +90,7 @@ public static partial class LlvmHpirLowerer
             int origin = Indirect(owner, HpirTransformImports.VectorData, site);
             int first = Reserve(8, 8), scratch = Reserve(8, 8);
             int zero = FormatImmediate(site, 0);
-            int grow = geometry.TransformImport(HpirService.RangeBufferGrow, reference: geometry.IsGuestPointer(shape.Element));
+            int grow = geometry.WordBufferImport(geometry.WordRoot(shape.Element));
             transformBufferRoots.Add(code.Count, (output, -1));
             EmitCall(site, ~grow, first, [origin, length, length]);
             Copy(HpirWidth.U64, Indirect(output, HpirTransformImports.VectorData, site), first, source);

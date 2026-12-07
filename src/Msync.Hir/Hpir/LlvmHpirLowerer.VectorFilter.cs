@@ -139,7 +139,7 @@ public static partial class LlvmHpirLowerer
             if (recipe.Empty) return;
             bool reference = geometry.IsGuestPointer(recipe.Item);
             int item = Reserve(8, 8);
-            CollectWords(call, snapshot, reference, available =>
+            CollectWords(call, snapshot, geometry.WordRoot(recipe.Item), available =>
             {
                 PullFilter(call, cursor, item, available, snapshot);
                 return (item, reference ? item : -1);

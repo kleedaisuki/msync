@@ -9,6 +9,12 @@ internal sealed unsafe partial class HpirHeap
     private int pointerIndexCapacity, indexedObjects;
     private bool slabsIndexed, objectsIndexed;
     private long borrowCandidates, borrowMatches;
+    // Bound the *whole collection's* prefix work; dense interiors then use the normal index.
+    internal const int PrefixBudget = 32;
+    private int prefixHeaders, prefixMatches, prefixAttempts;
+    private BorrowIndexReason borrowIndexReason;
+    internal enum BorrowIndexReason : byte { None, SmallHeap, DistantPointer, PrefixBudgetSpent }
+
     private nuint borrowedBase, borrowedExtent;
     private int borrowedIndex;
     private long borrowCacheHits, borrowAdjacentHits, borrowAdjacentSlowMarks;
@@ -87,7 +93,14 @@ internal sealed unsafe partial class HpirHeap
         if (!objectsIndexed)
         {
             if (!slabsIndexed) IndexSlabs();
-            if (!BelongsToSlab(pointer)) return false;
+            Slab* slab = ContainingSlab(pointer);
+            if (slab == null) return false;
+            if (slabCount <= 2) borrowIndexReason = BorrowIndexReason.SmallHeap;
+            else if (prefixHeaders == PrefixBudget) borrowIndexReason = BorrowIndexReason.PrefixBudgetSpent;
+            else if (pointer - (nuint)Data(slab) > PrefixBudget * MinBlockBytes)
+                borrowIndexReason = BorrowIndexReason.DistantPointer;
+            else if (TryPrefixOwner(slab, pointer, out bool retained)) return retained;
+            else borrowIndexReason = BorrowIndexReason.PrefixBudgetSpent;
             IndexObjects();
         }
 
@@ -131,13 +144,35 @@ internal sealed unsafe partial class HpirHeap
         slabsIndexed = true;
     }
 
-    private bool BelongsToSlab(nuint pointer)
+    private bool TryPrefixOwner(Slab* slab, nuint pointer, out bool retained)
+    {
+        retained = false;
+        byte* cursor = Data(slab);
+        ++prefixAttempts;
+        while (prefixHeaders < PrefixBudget)
+        {
+            ++prefixHeaders;
+            Block* block = (Block*)cursor;
+            cursor += block->Size;
+            if ((nuint)cursor < pointer) continue;
+            if ((block->Extent & Free) != 0 || pointer < (nuint)(block + 1)) return true;
+            ++borrowMatches;
+            ++prefixMatches;
+            retained = Mark((nint)(block + 1));
+            return true;
+        }
+        return false;
+    }
+
+    private bool BelongsToSlab(nuint pointer) => ContainingSlab(pointer) != null;
+
+    private Slab* ContainingSlab(nuint pointer)
     {
         int index = Nearest(pointer, 0, slabCount);
-        if (index < 0) return false;
+        if (index < 0) return null;
         Slab* slab = (Slab*)pointerIndex[index];
         nuint offset = pointer - (nuint)slab;
-        return offset >= SlabHeaderBytes + HeaderBytes && offset <= SlabHeaderBytes + slab->Used;
+        return offset >= SlabHeaderBytes + HeaderBytes && offset <= SlabHeaderBytes + slab->Used ? slab : null;
     }
 
     private void IndexObjects()
@@ -187,6 +222,8 @@ internal sealed unsafe partial class HpirHeap
         if (objectsIndexed) borrowOwners = default;
         slabsIndexed = objectsIndexed = false;
         indexedObjects = 0;
+        prefixHeaders = prefixMatches = prefixAttempts = 0;
+        borrowIndexReason = BorrowIndexReason.None;
         borrowCandidates = borrowMatches = 0;
         borrowedBase = borrowedExtent = 0;
         borrowedIndex = 0;

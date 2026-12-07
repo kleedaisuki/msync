@@ -93,12 +93,14 @@ internal static unsafe partial class HpirExecutor
         trace?.SetMetric("layout.id", import.Binding);
         trace?.SetMetric("element.bytes", layout.Size);
         trace?.SetMetric("capacity.items", (long)capacity);
+        trace?.SetMetric("element.exact_roots", layout.PointerOffsets.Count);
+        trace?.SetMetric("element.borrowed_roots", layout.BorrowOffsets.Count);
         try
         {
             if (capacity > (ulong)int.MaxValue / stride || length > capacity)
                 throw new MsyncException("ranges.materialize exceeded the addressable Range extent", diagnostics.Source(active->Function, pc));
             nint address = Allocate(program, ref heap, active, pc, import.Binding, (int)capacity, diagnostics, counts,
-                clear: layout.BorrowOffsets.Count != 0);
+                clear: layout.PointerOffsets.Count != 0 || layout.BorrowOffsets.Count != 0);
             if (length != 0)
                 Buffer.MemoryCopy((void*)source, (void*)address, capacity * stride, length * stride);
             trace?.SetMetric("copied.bytes", (long)(length * stride));
