@@ -445,12 +445,52 @@ internal static class NativeTransferProtocol
         }
     }
 
-    private static async Task WriteSelectionNamesAsync(Stream stream, IReadOnlyList<string> names, CancellationToken cancellationToken)
+    private static async Task WriteSelectionNamesAsync(Stream stream, IReadOnlyList<string> names, string prefix,
+        bool manifest, CancellationToken token, RuntimeTimeline? timeline)
     {
-        foreach (string name in names) await WriteEncodedLineAsync(stream, name, cancellationToken);
-        await stream.WriteAsync("MSYNC-END\n"u8.ToArray(), cancellationToken);
-        await stream.FlushAsync(cancellationToken);
+        using var trace = timeline?.Begin("transport.selection.write_names");
+        trace?.SetAttribute("selection.framing", manifest ? "nul_tar_list" : "shell_lines");
+        trace?.SetMetric("selection.members", names.Count);
+        try
+        {
+            await using var writer = new StreamWriter(stream, new UTF8Encoding(false), 8192, leaveOpen: true)
+            {
+                NewLine = manifest ? "\0" : "\n"
+            };
+            int escaped = 0;
+            foreach (string name in names)
+            {
+                token.ThrowIfCancellationRequested();
+                if (manifest)
+                {
+                    await writer.WriteAsync("./".AsMemory(), token);
+                    await writer.WriteLineAsync(name.AsMemory(), token);
+                }
+                else
+                {
+                    string path = prefix + name;
+                    if (path.Contains('\n'))
+                    {
+                        escaped++;
+                        await writer.WriteLineAsync(EncodeLine(path).AsMemory(), token);
+                    }
+                    else
+                    {
+                        await writer.WriteAsync("=".AsMemory(), token);
+                        await writer.WriteLineAsync(path.AsMemory(), token);
+                    }
+                }
+            }
+            if (!manifest) await writer.WriteLineAsync("MSYNC-END".AsMemory(), token);
+            await writer.FlushAsync(token);
+            trace?.SetMetric("selection.octal_escaped_paths", escaped);
+        }
+        catch (Exception error) { trace?.Fail(error); throw; }
     }
+
+    private static string SelectionManifest => field ??= ShellProgram.Source("""
+        exec tar --no-unquote --format=pax --transform=__MSYNC_ARCHIVE_NAME_ENCODING__ -cpf - -C "$directory" --null -T -
+        """).Replace("__MSYNC_ARCHIVE_NAME_ENCODING__", Quote(ArchiveNameEncoding), StringComparison.Ordinal);
 
     private static string SelectionPrelude => field ??= ShellProgram.Source(ShellLibrary + "\n" + """
         directory=$(expand "$1"; printf .); directory=${directory%.}
@@ -466,7 +506,10 @@ internal static class NativeTransferProtocol
         while IFS= read -r encoded; do
             [ "$encoded" = MSYNC-END ] && break
             if [ "$encoded" = MSYNC-QUERY ]; then query; continue; fi
-            source=$(printf '%b.' "$encoded"); source=${source%.}
+            case "$encoded" in
+                =*) source=${encoded#=} ;;
+                *) source=$(printf '%b.' "$encoded"); source=${source%.} ;;
+            esac
             set -- "$@" "$source"
         done
         """);
@@ -527,13 +570,12 @@ internal static class NativeTransferProtocol
         }
     }
 
-    private static async Task WriteEncodedLineAsync(Stream stream, string text, CancellationToken cancellationToken)
+    private static string EncodeLine(string text)
     {
         StringBuilder encoded = new();
         foreach (byte value in Encoding.UTF8.GetBytes(text))
             encoded.Append("\\0").Append(Convert.ToString(value, 8).PadLeft(3, '0'));
-        encoded.Append('\n');
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(encoded.ToString()), cancellationToken);
+        return encoded.ToString();
     }
 
     private static string SelectionQueryScript => field ??= ShellProgram.Source("\n" + """
@@ -563,6 +605,7 @@ internal static class NativeTransferProtocol
     internal static string NativeDownloadProgram(int count, bool receipt) => receipt
         ? WithArchiveReceipt(DownloadScript(count)) : DownloadScript(count);
     internal static string NativeSelectionProgram(bool sameEndpoint, bool receipt) =>
+        !sameEndpoint && !receipt ? SelectionPrelude + "\n" + SelectionManifest :
         SelectionPrelude + SelectionQueryScript + SelectionDecode + (sameEndpoint
             ? "\nset -- \"$destination_raw\" \"$selection_mode\" \"$@\"\n" + CohortInstallScript
             : receipt ? WithArchiveReceipt(SelectionArchive) : SelectionArchive);
@@ -578,9 +621,8 @@ internal static class NativeTransferProtocol
         int bufferSize, CancellationToken token) => PumpArchiveAsync(producer, destination, receipt, bufferSize, token);
     internal static Task<IReadOnlyList<string>> NativeReadSelectionNamesAsync(Stream stream, string pattern, CancellationToken token) =>
         ReadSelectionNamesAsync(stream, pattern, token);
-    internal static Task NativeWriteSelectionNamesAsync(Stream stream, IReadOnlyList<string> names, CancellationToken token) =>
-        WriteSelectionNamesAsync(stream, names, token);
-    internal static Task NativeWriteEncodedLineAsync(Stream stream, string value, CancellationToken token) => WriteEncodedLineAsync(stream, value, token);
+    internal static Task NativeWriteSelectionNamesAsync(Stream stream, IReadOnlyList<string> names, string prefix,
+        bool manifest, CancellationToken token, RuntimeTimeline? timeline) => WriteSelectionNamesAsync(stream, names, prefix, manifest, token, timeline);
     internal static Task<string> NativeReadHeaderAsync(Stream stream, CancellationToken token) => ReadHeaderAsync(stream, token);
 
     internal static string NativeRecordedCopyProgram(PlannedTransferKind kind) =>

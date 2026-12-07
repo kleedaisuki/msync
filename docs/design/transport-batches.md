@@ -132,6 +132,20 @@ backslashes and literal newlines do not become shell syntax. Responses carry
 operation indices, status and exact byte lengths; query stdout and diagnostic
 bytes are not split on their contents.
 
+A direct remote selector already knows one source directory and a set of
+ordered relative names. When producing an archive over a channel whose input
+can end at the name list, the client sends each relative `./name` verbatim
+as UTF-8 followed by NUL. GNU tar consumes this stream using one `-C` and
+[`--null -T -`](https://www.gnu.org/software/tar/manual/tar.html#nul).
+The client writes the finite list and drains the archive concurrently; both
+directions settle before the transport is released. The selection is never
+spooled or expanded to a remote process argument list. Same-endpoint
+installation and WSL's post-archive acknowledgment require the line-framed
+channel instead. Those selected paths use an explicit literal prefix unless
+they contain LF, in which case the same octal decoder preserves their bytes.
+The diagnostic span `transport.selection.write_names` records the selected
+framing, count, and escaped paths.
+
 Uploads pipeline item headers, tar payloads and producer-status trailers. GNU
 tar uses one-record blocks, so each payload ends at exactly its two zero records
 without consuming the next command. The source trailer prevents an incomplete

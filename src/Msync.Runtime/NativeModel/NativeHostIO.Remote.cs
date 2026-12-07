@@ -75,15 +75,46 @@ public static partial class NativeHostIO
             }
             catch (Exception error) { span?.Fail(error); throw; }
         }
-        internal async Task AbortAsync()
+        private async Task<string> RetireAfterFailureAsync()
         {
-            if (ended) return;
+            if (ended) return "";
             Stop(Process);
             await Process.WaitForExitAsync(CancellationToken.None);
             string diagnostic = await errors;
+            ended = true;
+            return diagnostic;
+        }
+
+        internal async Task AbortAsync()
+        {
+            string diagnostic = await RetireAfterFailureAsync();
             if (diagnostic.Length != 0 && diagnosticOutput is not null)
                 await diagnosticOutput.WriteAsync($"Native transport {connection}: {diagnostic}");
-            ended = true;
+        }
+
+        internal async Task<IOException?> SelectionFailureAsync(Exception primary)
+        {
+            using var trace = timeline?.Begin("transport.selection.retire_failure");
+            trace?.SetAttribute("connection.endpoint", connection.ToString());
+            try
+            {
+                string diagnostic = (await RetireAfterFailureAsync()).TrimEnd();
+                trace?.SetMetric("transport.exit_code", Process.ExitCode);
+                if (diagnostic.Length == 0 || primary is OperationCanceledException)
+                {
+                    trace?.Fail(primary);
+                    return null;
+                }
+                var cause = new IOException($"Native transport for {connection} exited with status {Process.ExitCode}: {diagnostic}. " +
+                    $"Selector transfer: {primary.Message}", primary);
+                trace?.Fail(cause);
+                return cause;
+            }
+            catch (Exception cleanup)
+            {
+                trace?.Fail(cleanup);
+                throw new AggregateException("Selector transfer and transport retirement failed.", primary, cleanup);
+            }
         }
         public void Dispose()
         {
@@ -213,48 +244,81 @@ public static partial class NativeHostIO
             string prefix = directory.Raw.TrimEnd('/') + "/";
             var selected = names.Select(name => directory.WithRaw(prefix + name)).ToArray();
             ValidatePathNames(selected);
-            string[] paths = selected.Select(path => path.Raw).ToArray();
-            await NativeTransferProtocol.NativeWriteSelectionNamesAsync(source.Process.StandardInput.BaseStream, paths, token);
-            if (!receipt) source.Process.StandardInput.Close();
-            if (same)
+            Task sending = SendSelectionAsync(source, names, prefix, same, receipt, context.Timeline, token);
+            Task receiving = ReceiveSelectionAsync(source, target, targetConnection, same, replace, receipt, names.Count, context, token);
+            // GNU tar may emit payload while it is still consuming the NUL list.
+            // Retire both directions on failure, preserving the first operation's error.
+            Task first = await Task.WhenAny(sending, receiving);
+            Task second = ReferenceEquals(first, sending) ? receiving : sending;
+            try { await first; }
+            catch (Exception primary)
             {
-                string output = await source.ReadReceiptAsync(token);
-                await source.FinishAsync(token);
-                RequireReceipt(output, "selector copy", context.Timeline);
-                return true;
+                if (!second.IsCompleted) Stop(source.Process);
+                try { await second; }
+                catch (Exception other) when (!ReferenceEquals(primary, other))
+                {
+                    throw new AggregateException("Selector request and response failed.", primary, other);
+                }
+                throw;
             }
-            if (targetConnection is null)
-            {
-                await ReadArchiveAsync(source.Process.StandardOutput.BaseStream, target, context, true, replace, token);
-                if (receipt) await NativeTransferProtocol.NativeAcknowledgeArchiveAsync(source.Process, token);
-                await source.Process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, token);
-                await source.FinishAsync(token);
-                return true;
-            }
-            if (paths.Length == 0)
-            {
-                await NativeTransferProtocol.NativePumpArchiveAsync(source.Process, Stream.Null, receipt, context.BufferSize, token);
-                await source.FinishAsync(token);
-                return true;
-            }
-            using RemoteOperation destination = StartRemote(targetConnection.Value,
-                ObserveInstall(NativeTransferProtocol.NativeRelayProgram, context),
-                [target.Raw, Mode(true, replace), "", "cohort", "filesystem"], true, context);
-            using CancellationTokenRegistration cancelTarget = token.Register(() => Stop(destination.Process));
-            try
-            {
-                await NativeTransferProtocol.NativePumpArchiveAsync(source.Process, destination.Process.StandardInput.BaseStream,
-                    receipt, context.BufferSize, token);
-                destination.Process.StandardInput.Close();
-                string output = await destination.ReadReceiptAsync(token);
-                await source.FinishAsync(token);
-                await destination.FinishAsync(token);
-                RequireReceipt(output, "selector relay", context.Timeline);
-                return true;
-            }
-            catch { await destination.AbortAsync(); throw; }
+            await second;
+            return true;
         }
-        catch { await source.AbortAsync(); throw; }
+        catch (Exception error)
+        {
+            if (await source.SelectionFailureAsync(error) is { } transport) throw transport;
+            throw;
+        }
+    }
+
+    private static async Task SendSelectionAsync(RemoteOperation source, IReadOnlyList<string> names, string prefix,
+        bool same, bool receipt, RuntimeTimeline? timeline, CancellationToken token)
+    {
+        await NativeTransferProtocol.NativeWriteSelectionNamesAsync(source.Process.StandardInput.BaseStream, names, prefix,
+            !same && !receipt, token, timeline);
+        if (!receipt) source.Process.StandardInput.Close();
+    }
+
+    private static async Task ReceiveSelectionAsync(RemoteOperation source, NativePathValue target, NativeConnection? targetConnection,
+        bool same, bool replace, bool receipt, int count, NativeRuntimeContext context, CancellationToken token)
+    {
+        if (same)
+        {
+            string output = await source.ReadReceiptAsync(token);
+            await source.FinishAsync(token);
+            RequireReceipt(output, "selector copy", context.Timeline);
+            return;
+        }
+        if (targetConnection is null)
+        {
+            await ReadArchiveAsync(source.Process.StandardOutput.BaseStream, target, context, true, replace, token);
+            if (receipt) await NativeTransferProtocol.NativeAcknowledgeArchiveAsync(source.Process, token);
+            await source.Process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, token);
+            await source.FinishAsync(token);
+            return;
+        }
+        if (count == 0)
+        {
+            await NativeTransferProtocol.NativePumpArchiveAsync(source.Process, Stream.Null, receipt, context.BufferSize, token);
+            await source.FinishAsync(token);
+            return;
+        }
+        using RemoteOperation destination = StartRemote(targetConnection.Value,
+            ObserveInstall(NativeTransferProtocol.NativeRelayProgram, context),
+            [target.Raw, Mode(true, replace), "", "cohort", "filesystem"], true, context);
+        using CancellationTokenRegistration cancelTarget = token.Register(() => Stop(destination.Process));
+        try
+        {
+            await NativeTransferProtocol.NativePumpArchiveAsync(source.Process, destination.Process.StandardInput.BaseStream,
+                receipt, context.BufferSize, token);
+            destination.Process.StandardInput.Close();
+            string output = await destination.ReadReceiptAsync(token);
+            await source.FinishAsync(token);
+            await destination.FinishAsync(token);
+            RequireReceipt(output, "selector relay", context.Timeline);
+            return;
+        }
+        catch { await destination.AbortAsync(); throw; }
     }
 
     private static bool RequiresReceipt(NativeConnection connection) => OperatingSystem.IsWindows() && connection.Kind == ConnectionKind.Wsl;
