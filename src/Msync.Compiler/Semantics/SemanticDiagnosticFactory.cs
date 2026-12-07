@@ -17,6 +17,8 @@ internal static class SemanticDiagnosticFactory
             "E0202" => ("unknown type or concept",
                 "Use a declared concept, a qualified standard concept, or "
                     + string.Join(", ", LanguageTypes.Names.Select(name => name == "Range" ? "Range<T>" : name)) + ".", null),
+            "E0206" => ("this value cannot supply the requested member",
+                "Select the field on its containing Object. To qualify a filesystem path, use 'connection @ path'.", null),
             "E0209" => ("not every possible value is covered",
                 "Add arms for the missing cases, or a final '_ => { ... }' arm. Include null when the input admits Null.", null),
             _ => (null, null, null)

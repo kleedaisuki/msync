@@ -157,9 +157,14 @@ async function run() {
         await vscode.window.showTextDocument(document);
         const flattenHover = items => items.flatMap(item => item.contents.map(content => typeof content === 'string' ? content : content.value)).join('\n');
         const scopePosition = document.positionAt(polishSource.indexOf('MyClass'));
-        const scopeHover = await until('inferred Object hover with members', async () =>
+        const scopeHover = await until('inferred Object hover', async () =>
             flattenHover(await vscode.commands.executeCommand('vscode.executeHoverProvider', document.uri, scopePosition) || []),
-        value => /Object/.test(value) && /new/.test(value) && /get/.test(value));
+        value => value.includes('MyClass: Object') && value.includes('lexical Object'));
+        const memberPosition = document.positionAt(polishSource.indexOf('MyClass::new()') + 'MyClass::'.length);
+        await until('inferred Object member completion', () =>
+            vscode.commands.executeCommand('vscode.executeCompletionItemProvider', document.uri, memberPosition),
+        result => ['new', 'get'].every(name => result?.items.some(item =>
+            (typeof item.label === 'string' ? item.label : item.label.label) === name)));
         const getPosition = document.positionAt(polishSource.lastIndexOf('get(my_instance)') + 1);
         const functionHover = flattenHover(await vscode.commands.executeCommand('vscode.executeHoverProvider', document.uri, getPosition) || []);
         assert.match(functionHover, /fn.*get\(/);
@@ -213,8 +218,9 @@ async function run() {
         invalidInstance.insert(document.uri, document.positionAt(instanceStart + 'MyClass::new()'.length), '::x');
         assert.ok(await vscode.workspace.applyEdit(invalidInstance));
         const typedErrors = await until('contextual member diagnostic', () => vscode.languages.getDiagnostics(document.uri),
-            values => values.some(value => /Path/.test(value.message)));
-        const memberError = typedErrors.find(value => /Path/.test(value.message));
+            values => values.some(value => value.code === 'E0206'));
+        const memberError = typedErrors.find(value => value.code === 'E0206');
+        assert.equal(document.getText(memberError.range), 'some::x');
         assert.doesNotMatch(memberError.message, /file:\/\//);
         assert.match(memberError.message, /Object/);
         assert.match(memberError.message, /[Hh]elp/);
