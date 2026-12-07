@@ -7,14 +7,17 @@ import hashlib
 import itertools
 import json
 import os
+import platform
 import random
-import resource
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+if sys.platform != "win32":
+    import resource
 
 HERE: Path = Path(__file__).resolve().parent
 ROOT: Path = HERE.parents[2]
@@ -30,21 +33,23 @@ def sha(path: Path) -> str:
 
 
 def measure(command: list[str], env: Env, stdin: bytes, oracle: Input) -> Sample:
-    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    if sys.platform != "win32":
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start: int = time.perf_counter_ns()
     run: subprocess.CompletedProcess[bytes] = subprocess.run(
         command, input=stdin, env=env, cwd=ROOT, capture_output=True, check=True
     )
     wall: float = (time.perf_counter_ns() - start) / 1e6
-    after = resource.getrusage(resource.RUSAGE_CHILDREN)
     if run.stderr:
         raise ValueError(f"{command}: {run.stderr!r}")
     oracle.check(run.stdout)
-    return {
-        "wall_ms": wall,
-        "cpu_ms": 1000
-        * (after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime),
-    }
+    sample: Sample = {"wall_ms": wall}
+    if sys.platform != "win32":
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        sample["cpu_ms"] = 1000 * (
+            after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
+        )
+    return sample
 
 
 def benchmark(args: argparse.Namespace, cache: Path) -> dict[str, object]:
@@ -55,7 +60,8 @@ def benchmark(args: argparse.Namespace, cache: Path) -> dict[str, object]:
     if args.cache == "off":
         env.update(MSYNC_SOURCE_CACHE="off", MSYNC_JIT_CACHE="off")
     source: Path = (HERE.parent / "NativeJit/recurrence.msync").relative_to(ROOT)
-    os.sched_setaffinity(0, {args.cpu})
+    if args.cpu is not None:
+        os.sched_setaffinity(0, {args.cpu})
     root: Path = args.output.resolve()
     root.mkdir(exist_ok=True, parents=True)
     identity: dict[str, object] = {}
@@ -113,15 +119,14 @@ def benchmark(args: argparse.Namespace, cache: Path) -> dict[str, object]:
             orders.append(order)
     medians: dict[str, Sample] = {
         arm: {
-            k: statistics.median(row[arm][k] for row in blocks)
-            for k in ("wall_ms", "cpu_ms")
+            k: statistics.median(row[arm][k] for row in blocks) for k in blocks[0][arm]
         }
         for arm in names
     }
     ratios: dict[str, Sample] = {
         arm: {
             k: statistics.median(row["control"][k] / row[arm][k] for row in blocks)
-            for k in ("wall_ms", "cpu_ms")
+            for k in blocks[0][arm]
         }
         for arm in ("control-repeat", "candidate")
     }
@@ -133,6 +138,7 @@ def benchmark(args: argparse.Namespace, cache: Path) -> dict[str, object]:
         "inputs": stdin.decode(),
         "oracle": oracle.expected,
         "cpu": args.cpu,
+        "platform": platform.platform(),
         "blocks": args.blocks,
         "seed": args.seed,
         "identity": identity,
@@ -149,13 +155,17 @@ def main() -> None:
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--route", choices=("bound", "source"), default="bound")
-    parser.add_argument("--cpu", type=int, required=True)
+    parser.add_argument(
+        "--cpu", type=int, help="pin to this CPU on hosts with sched_setaffinity"
+    )
     parser.add_argument("--cache", choices=("warm", "cold", "off"), default="off")
     parser.add_argument("--iterations", type=int, default=1_000_000)
     parser.add_argument("--initial", type=float, default=0.0)
     parser.add_argument("--blocks", type=int, default=18)
     parser.add_argument("--seed", type=int, default=67)
     args: argparse.Namespace = parser.parse_args()
+    if args.cpu is not None and not hasattr(os, "sched_setaffinity"):
+        parser.error("--cpu requires a host with sched_setaffinity")
     local: Path = ROOT / ".temp"
     local.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=local, prefix="recurrence-cache-") as cache:

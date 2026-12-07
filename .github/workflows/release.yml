@@ -237,6 +237,26 @@ jobs:
               subprocess.run([sys.executable, 'tests/IO/hpir_windows_detached.py',
                               '--binary', str(binary.resolve()), '--work',
                               '.temp/platform-results/hpir-ntfs'], check=True)
+      - name: Measure the checked Windows source recurrence against the shipped 0.9.9 ZIP
+        if: runner.os == 'Windows' && needs.version.outputs.version == '0.9.10'
+        timeout-minutes: 12
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = '.temp/windows-recurrence-baseline'
+          $zip = "$work/msync-0.9.9-windows-x86_64.zip"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          gh release download v0.9.9 --repo $env:GITHUB_REPOSITORY --pattern msync-0.9.9-windows-x86_64.zip --output $zip
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the Windows comparison package.' }
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne '5db19ad312e4e34dae0b515f5f9e32fd0b74daefc6e0f4aff0510cabe8560fc2') {
+            throw 'Windows comparison ZIP digest differs.'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $work
+          python tests/Performance/Hpir/recurrence_pairs.py --control "$work/msync-0.9.9-windows-x86_64/bin/msync.exe" --candidate "artifacts/package/msync-$env:PACKAGE_VERSION-windows-x86_64/bin/msync.exe" --output .temp/platform-results/language-upgrade/windows-recurrence --route source --cache off --iterations 8000000 --blocks 6
+          if ($LASTEXITCODE -ne 0) { throw 'Windows recurrence output or benchmark execution failed.' }
       - name: Verify immutable installer upgrade baseline
         if: runner.os == 'Windows'
         shell: pwsh
