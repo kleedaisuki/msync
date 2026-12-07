@@ -128,6 +128,8 @@ internal static class Program
                 else HirCommands.Print(semantic, color);
                 return Complete(0, telemetry);
             }
+            if (source is not null && file != "-" && options.Command is "run" or "check")
+                return Complete(HpirCommandPipeline.RunFileSource(source, file, options, telemetry, color, input, snapshot), telemetry);
             HpirProgram program = !binary || semanticInput is not null
                 ? HpirCommandPipeline.Compile(source, file, semanticInput, options.Optimization, telemetry)
                 : ReadHpirArtifact(file, telemetry);

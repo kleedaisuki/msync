@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Msync.Core;
 using Msync.Core.Hpir;
@@ -11,6 +12,32 @@ namespace Msync.Cli;
 
 internal static class HpirCommandPipeline
 {
+    internal static int RunFileSource(string source, string file, CommandOptions options, TelemetrySession? telemetry,
+        string color, TextReader? input, SourceSnapshot? snapshot)
+    {
+        bool check = options.Command == "check";
+        var cache = SourceCompilationCache.Open(source, file, options.Optimization, telemetry);
+        HpirProgram? program = null;
+        if (cache?.TryRead(check, telemetry, out program) == true)
+        {
+            if (check) return Valid(file, telemetry);
+        }
+        else
+        {
+            long started = Stopwatch.GetTimestamp();
+            program = Compile(source, file, null, options.Optimization, telemetry);
+            cache?.Store(program, Stopwatch.GetElapsedTime(started), telemetry);
+        }
+        return Run(program!, null, options, file, telemetry, color, input, binary: false, snapshot);
+    }
+
+    private static int Valid(string file, TelemetrySession? telemetry)
+    {
+        telemetry?.SetAttribute("artifact.representation", "hpir");
+        Console.WriteLine($"{file}: valid");
+        return 0;
+    }
+
     internal static HpirProgram Compile(string? source, string file, HirModule? hir,
         int optimization, TelemetrySession? telemetry)
     {
@@ -30,11 +57,7 @@ internal static class HpirCommandPipeline
         telemetry?.SetAttribute("artifact.representation", "hpir");
         if (program.OptimizationLevel >= 0)
             telemetry?.SetAttribute("optimization.level", program.OptimizationLevel.ToString(CultureInfo.InvariantCulture));
-        if (options.Command == "check")
-        {
-            Console.WriteLine($"{file}: valid");
-            return 0;
-        }
+        if (options.Command == "check") return Valid(file, telemetry);
         if (options.Command == "emit-ir")
         {
             if (options.Output is { } output) Write(program, output, telemetry);

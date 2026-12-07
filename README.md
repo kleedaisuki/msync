@@ -34,6 +34,14 @@ through its low-latency emitter. The packaged
 explicitly with `MSYNC_JIT=llvm`; it also supplies native promotion on Linux
 ARM64. Set `MSYNC_JIT=off` to use the physical interpreter. The run switches
 do not change the portable or bound artifact format.
+File-source `run` and `check` reuse successful compilation in a private, bounded
+per-user source cache. Each run binds the relocatable code to its actual current
+context and executes its effects anew. The key includes source content, source
+identity, optimization level and producer build, including the embedded standard
+library. Set `MSYNC_SOURCE_CACHE=off` for fresh compilation or set it to a private
+directory to select the cache location. Explicit compilation and named compiler
+stages always perform the requested work. See the [cache contract](docs/design/source-compilation-cache.md).
+
 LLVM reuses successfully generated native objects across local processes
 through a [per-user cache](docs/design/llvm-orc-object-cache.md); set
 `MSYNC_JIT_CACHE=off` to bypass it.

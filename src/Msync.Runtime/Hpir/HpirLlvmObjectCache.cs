@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using Msync.Core.Hpir;
+using static Msync.Runtime.PrivateCacheFiles;
 
 namespace Msync.Runtime.Hpir;
 
@@ -12,8 +13,6 @@ internal sealed partial class HpirLlvmObjectCache(string directory, byte[] secre
     internal const int MaxBytes = 8 * 1024 * 1024;
     private const int Slots = 128, DigestBytes = 32;
     private const int PrefixBytes = 8 + DigestBytes, HeaderBytes = PrefixBytes + sizeof(int);
-    private const UnixFileMode PrivateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-    private const UnixFileMode PrivateFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     private static ReadOnlySpan<byte> Magic => "MSORC\0\x01\0"u8;
 
     internal static HpirLlvmObjectCache? Open(HpirProgram program, HpirLlvmJit jit, bool observe,
@@ -28,7 +27,7 @@ internal sealed partial class HpirLlvmObjectCache(string directory, byte[] secre
             Guid runtime = typeof(HpirMachineImage).Module.ModuleVersionId;
             Guid core = typeof(HpirProgram).Module.ModuleVersionId;
             if (runtime == Guid.Empty || core == Guid.Empty) return Disabled(trace, "build-identity-unavailable");
-            string? directory = string.IsNullOrWhiteSpace(configured) ? DefaultDirectory() : Path.GetFullPath(configured);
+            string? directory = string.IsNullOrWhiteSpace(configured) ? DefaultDirectory("llvm-cache") : Path.GetFullPath(configured);
             if (directory is null) return Disabled(trace, "no-user-cache-directory");
             CreatePrivateDirectory(directory);
             byte[] secret = GetSecret(directory);
@@ -192,92 +191,6 @@ internal sealed partial class HpirLlvmObjectCache(string directory, byte[] secre
         }
         return data.IsEmpty ? result : null;
     }
-
-    private static string? DefaultDirectory()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return local.Length == 0 ? null : Path.Combine(local, "msync", "llvm-cache");
-        }
-        string? system = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
-        if (system is not null && Path.IsPathFullyQualified(system))
-            return Path.Combine(system, "msync", "llvm-cache");
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return home.Length == 0 ? null : Path.Combine(home, ".cache", "msync", "llvm-cache");
-    }
-
-    private static void CreatePrivateDirectory(string path)
-    {
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(path);
-        else Directory.CreateDirectory(path, PrivateDirectory);
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
-            !OperatingSystem.IsWindows() && (File.GetUnixFileMode(path) & ~PrivateDirectory) != 0)
-            throw new UnauthorizedAccessException($"LLVM cache directory must be private and not a link: '{path}'.");
-    }
-
-    private static byte[] GetSecret(string directory)
-    {
-        string path = Path.Combine(directory, "local-key");
-        try { return ReadSecret(path); }
-        catch (FileNotFoundException)
-        {
-            byte[] key = RandomNumberGenerator.GetBytes(DigestBytes);
-            try
-            {
-                WriteAtomically(path, key, replace: false);
-                return key;
-            }
-            catch (IOException) when (File.Exists(path)) { return ReadSecret(path); }
-        }
-    }
-
-    private static byte[] ReadSecret(string path)
-    {
-        using FileStream file = OperatingSystem.IsLinux() ? Linux.OpenSecret(path) : OpenSecret(path);
-        if (file.Length != DigestBytes) throw new InvalidDataException("Invalid LLVM cache key size.");
-        var key = new byte[DigestBytes];
-        file.ReadExactly(key);
-        return key;
-    }
-
-    private static FileStream OpenSecret(string path)
-    {
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            throw new UnauthorizedAccessException($"LLVM cache key must not be a link: '{path}'.");
-        return ReadFile(path);
-    }
-
-    private static FileStream ReadFile(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-
-    private static void WriteAtomically(string path, ReadOnlySpan<byte> data, bool replace)
-    {
-        string temporary = path + "." + Path.GetRandomFileName();
-        FileStreamOptions options = new() { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = PrivateFile;
-        bool owned = false;
-        try
-        {
-            using (var file = new FileStream(temporary, options))
-            {
-                owned = true;
-                file.Write(data);
-            }
-            File.Move(temporary, path, overwrite: replace);
-            owned = false;
-        }
-        finally
-        {
-            if (owned)
-            {
-                try { File.Delete(temporary); }
-                catch (Exception failure) when (StorageFailure(failure)) { }
-            }
-        }
-    }
-
-    private static bool StorageFailure(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException
-        or NotSupportedException or ArgumentException or System.Security.SecurityException;
 
     private static byte[] Identify(HpirProgram program, HpirLlvmJit jit, bool observe, Guid runtime, Guid core,
         RuntimeTimeline? timeline, out bool nativeHash)

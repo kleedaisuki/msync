@@ -2,9 +2,9 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace Msync.Runtime.Hpir;
+namespace Msync.Runtime;
 
-internal sealed partial class HpirLlvmObjectCache
+internal static partial class PrivateCacheFiles
 {
     private static partial class Linux
     {
@@ -17,7 +17,7 @@ internal sealed partial class HpirLlvmObjectCache
             if (fd < 0)
             {
                 int error = Marshal.GetLastPInvokeError();
-                if (error == 2) throw new FileNotFoundException("LLVM cache key not found.", path);
+                if (error == 2) throw new FileNotFoundException("local cache key not found.", path);
                 throw IoError(path, error);
             }
             SafeFileHandle handle = new(fd, ownsHandle: true);
@@ -27,7 +27,7 @@ internal sealed partial class HpirLlvmObjectCache
                     throw IoError(path, Marshal.GetLastPInvokeError());
                 if ((entry.Mask & TypeModeOwner) != TypeModeOwner || entry.Uid != User()
                     || (entry.Mode & 0xF000) != Regular || (entry.Mode & 0x3F) != 0)
-                    throw new UnauthorizedAccessException($"LLVM cache key must be a private regular file owned by this user: '{path}'.");
+                    throw new UnauthorizedAccessException($"local cache key must be a private regular file owned by this user: '{path}'.");
                 return new(handle, FileAccess.Read);
             }
             catch
@@ -46,7 +46,7 @@ internal sealed partial class HpirLlvmObjectCache
         }
 
         private static IOException IoError(string path, int code)
-            => new($"Could not open private LLVM cache key '{path}': {new Win32Exception(code).Message}");
+            => new($"Could not open private local cache key '{path}': {new Win32Exception(code).Message}");
 
         [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         private static partial int Open(string path, int flags);
