@@ -82,7 +82,7 @@ public enum HpirService : byte { AllocateObject, MathF64, FormatF64, WriteText, 
     ProcessTextReady, Work, TextRangeJoin, DirectorySource, DirectoryOpen, DirectoryNext, DirectoryClose,
     LiveTransferNumberText, RenameFile, FileBytesOpen, FileBytesChunk, TypeName, RangePackWords, AppendTextChunk, ReadStdinText,
     TextFormat, AllocateSessionScope, SessionRangeItem, LivePathBatch, ConcatTextPending, CreateDirectories, LivePathSnapshotTransfer,
-    TextParseBool }
+    TextParseBool, FutureTryNumber }
 
 public enum HpirFailure : byte { UnknownCallable, Unreachable, RangeStalled, RangeEmpty, RangeIndex, RangeIndexStalled }
 

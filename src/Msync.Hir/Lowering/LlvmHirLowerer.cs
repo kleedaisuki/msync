@@ -278,6 +278,7 @@ public static partial class LlvmHirLowerer
             owner.trace?.Metric("instructions", function.BasicBlocks.Sum(item => item.Instructions.Count));
             owner.trace?.Metric("blocks", function.BasicBlocks.Count);
             owner.trace?.Metric("locations", locations.Count);
+            if (loopCount + forCount != 0) (owner.loopBodies ??= []).Add(function);
             owner.trace?.Metric("control.loops", loopCount);
             owner.trace?.Metric("control.breaks", breakCount);
             owner.trace?.Metric("control.continues", continueCount);

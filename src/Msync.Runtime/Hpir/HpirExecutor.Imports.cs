@@ -153,6 +153,9 @@ internal static unsafe partial class HpirExecutor
                     new(options?.Timeline, diagnostics.Source(active->Function, pc), active->Function, pc),
                     options?.DryRun == true, token);
                 return;
+            case HpirService.FutureTryNumber:
+                ProbeNumber(active->Function, pc, diagnostics, counts, call.Arguments, frame, destination);
+                return;
             case HpirService.FutureDemand or HpirService.FutureLift or HpirService.FutureMath or HpirService.ProcessStart
                 or HpirService.ProcessExit or HpirService.ProcessSuccess:
                 InvokeFuture(program, ref heap, ref work, active, diagnostics, counts, pc, import,

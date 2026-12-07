@@ -87,6 +87,7 @@ public sealed partial class RuntimeProfile
         private ulong numberParseShortInteger, numberParseGeneral, numberParseInvalid;
         private ulong futureDemandReady, futureDemandResolve;
         private ulong futureLiftNodes, futureLiftEdges, futureLiftRaw;
+        private ulong numberProbeHits, numberProbeMisses;
         private ulong rangeBufferGrowths, rangeBufferCopied, rangeBufferCapacity, rangePacks, rangePackedWords, rangePackedBytes;
 
         internal void EnterFrame(ulong hits = 1) => entered += hits;
@@ -187,6 +188,12 @@ public sealed partial class RuntimeProfile
         }
 
         internal void FutureLiftRaw() => ++futureLiftRaw;
+
+        internal void FutureNumberProbe(bool ready)
+        {
+            if (ready) ++numberProbeHits;
+            else ++numberProbeMisses;
+        }
 
         internal void Formatted(int fields, int units)
         {
@@ -409,6 +416,8 @@ public sealed partial class RuntimeProfile
             futureLiftNodes += added.futureLiftNodes;
             futureLiftEdges += added.futureLiftEdges;
             futureLiftRaw += added.futureLiftRaw;
+            numberProbeHits += added.numberProbeHits;
+            numberProbeMisses += added.numberProbeMisses;
             rangePacks += added.rangePacks;
             rangePackedWords += added.rangePackedWords;
             rangePackedBytes += added.rangePackedBytes;
@@ -486,6 +495,8 @@ public sealed partial class RuntimeProfile
                 ["future_lift_nodes"] = futureLiftNodes,
                 ["future_lift_dependencies"] = futureLiftEdges,
                 ["future_lift_raw_results"] = futureLiftRaw,
+                ["future_number_probe_hits"] = numberProbeHits,
+                ["future_number_probe_misses"] = numberProbeMisses,
                 ["range_packs"] = rangePacks, ["range_packed_words"] = rangePackedWords, ["range_packed_bytes"] = rangePackedBytes,
                 ["range_buffer_growths"] = rangeBufferGrowths, ["range_buffer_copied_items"] = rangeBufferCopied,
                 ["range_buffer_peak_capacity"] = rangeBufferCapacity,

@@ -1,0 +1,17 @@
+fn f(v: Number) {
+    let row = object { n: v };
+    let i = 0;
+    loop {
+        if i >= 2 { break; };
+        row::n = row::n + 1;
+        i = i + 1;
+    };
+    row
+};
+let a? = $std::io::read_line();
+let b? = $std::io::read_line();
+if a? or b? { $std::io::println("missing"); } else {
+    let row = f(b as Number);
+    $std::io::println("before");
+    if row::n > 3 { $std::io::println("high"); } else { $std::io::println("low"); };
+};

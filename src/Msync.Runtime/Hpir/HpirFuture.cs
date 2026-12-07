@@ -92,6 +92,32 @@ internal static unsafe partial class HpirFuture
     internal static bool ReadyNumber(nint pointer, out double value)
         => TryReady(pointer, out value);
 
+    internal enum NumberProbe : byte { Ready, ShortInteger, General, PendingScalar, PendingText, NullText, InvalidText }
+
+    // A speculative parse must not settle an input, mark the projection Ready, or
+    // claim a conversion diagnostic: the first real demand still owns those effects.
+    internal static NumberProbe ProbeNumber(nint pointer, out double value, out int units)
+    {
+        units = 0;
+        value = default;
+        if (pointer == 0) return NumberProbe.PendingScalar;
+        if (TryReady(pointer, out value)) return NumberProbe.Ready;
+        var cell = (Header*)pointer;
+        if (cell->Operation != HpirFutureOperation.TextParseNumber) return NumberProbe.PendingScalar;
+        var input = (HpirTextCompletion*)cell->Left;
+        if (input == null) return NumberProbe.NullText;
+        if (input->Kind != HpirTextCompletionKind.Ready) return NumberProbe.PendingText;
+        if (input->Text == 0) return NumberProbe.NullText;
+        ReadOnlySpan<char> text = HpirTextStorage.Read(input->Text);
+        units = text.Length;
+        return ScalarNumberText.Parse(text, out value) switch
+        {
+            NumberTextPath.ShortInteger => NumberProbe.ShortInteger,
+            NumberTextPath.General => NumberProbe.General,
+            _ => NumberProbe.InvalidText
+        };
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryReady<T>(nint pointer, out T value) where T : unmanaged
     {

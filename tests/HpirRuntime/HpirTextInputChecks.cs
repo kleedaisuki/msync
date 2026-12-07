@@ -19,6 +19,83 @@ internal static class HpirTextInputChecks
         Console.WriteLine("HPIR typed line input: deferred output order, EOF, exact parse and released work passed.");
     }
 
+    internal static void CheckNumberProbe(bool llvm = false)
+    {
+        if (llvm && !HpirLlvmJit.IsSupported) throw new PlatformNotSupportedException("LLVM Number probe requires LLVM.");
+        foreach (bool machine in HpirMachineImage.IsSupported ? new[] { false, true } : [false])
+        {
+            foreach (var (line, expected) in new (string?, double?)[]
+                     { ("-0", -0d), (" 0x2a ", 42), ("NaN", double.NaN), ("bad-number", null), (null, null) })
+                Check(line, expected, machine, numberReady: false);
+            Check("-0", -0d, machine, numberReady: true);
+        }
+        Console.WriteLine("PASS Number carrier probe: pending input, raw payload bits, invalid/EOF fallback and shared completion identity");
+
+        void Check(string? line, double? expected, bool machine, bool numberReady)
+        {
+            HpirProgram program = ProbeProgram(expected, numberReady);
+            using var reader = new GatedReader();
+            using var output = new MarkerWriter();
+            using HpirMachineImage? image = machine ? HpirMachineImage.Compile(program, useLlvm: llvm) : null;
+            var records = new System.Collections.Concurrent.ConcurrentQueue<RuntimeTimelineRecord>();
+            var options = new ExecutionOptions(Output: output) { Input = reader, Timeline = new(records.Enqueue, "probe") };
+            Task<ulong> result = Task.Run(() => image is null ? HpirExecutor.Run(program, options)
+                : HpirExecutor.RunMachineCandidate(image, options));
+            try
+            {
+                Task first = Task.WhenAny(output.Marker.Task, result).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                if (first == result) throw new InvalidOperationException($"Pending probe completed early: {result.GetAwaiter().GetResult()}.");
+            }
+            finally { reader.Line.TrySetResult(line); }
+            ulong ok = result.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            string outcome = numberReady ? "Ready" : line switch
+            {
+                null => "NullText", "bad-number" => "InvalidText", "-0" => "ShortInteger", _ => "General"
+            };
+            var outcomes = records.Where(record => record.Name == "hpir.future.try_number")
+                .Select(record => record.Attributes["probe.outcome"]);
+            if (!outcomes.SequenceEqual(["PendingText", outcome]))
+                throw new InvalidOperationException($"Number probe observed {string.Join(", ", outcomes)}, expected PendingText, {outcome}.");
+            if (ok != 1 || reader.Calls != 1 || output.ToString() != "probe returned\n")
+                throw new InvalidOperationException($"Number probe changed output or payload: {line}, ready={numberReady}, machine={machine}.");
+        }
+    }
+
+    private static HpirProgram ProbeProgram(double? expected, bool numberReady)
+    {
+        const long sentinel = 0x1122334455667788;
+        var program = new HpirProgram([new("number-probe", 104, U8, [],
+        [
+            new(Call, D: 0, A: 0), new(Call, D: 8, A: 1), new(AddressOf, D: 16, A: 24),
+            new(ConstU64, D: 24, Immediate: sentinel), new(Call, D: 32, A: 2),
+            new(ConstU64, D: 40, Immediate: sentinel), new(EqU64, D: 48, A: 24, B: 40),
+            new(ConstU8, D: 49, Immediate: 1), new(XorU8, D: 32, A: 32, B: 49), new(AndU8, D: 48, A: 48, B: 32),
+            new(AddressOfStatic, D: 56), new(Call, A: 3),
+            new(Call, D: 64, A: numberReady ? 5 : 4), new(Call, D: 72, A: 2),
+            new(ConstU8, D: 73, Immediate: expected.HasValue ? 1 : 0), new(EqU8, D: 72, A: 72, B: 73),
+            new(AndU8, D: 48, A: 48, B: 72),
+            new(ConstU64, D: 80, Immediate: expected.HasValue ? BitConverter.DoubleToInt64Bits(expected.Value) : sentinel),
+            new(EqU64, D: 88, A: 24, B: 80), new(AndU8, D: 48, A: 48, B: 88),
+            new(OffsetPointer, D: 96, A: 8, Immediate: HpirFuture.OperationOffset),
+            new(ConstU8, D: 88, Immediate: (byte)(numberReady ? HpirFutureOperation.Ready : HpirFutureOperation.TextParseNumber)),
+            new(EqU8, D: 88, A: ~96, B: 88), new(AndU8, D: 48, A: 48, B: 88), new(Return, A: 48)
+        ], [new(~0, []), new(~1, [0]), new(~2, [8, 16]), new(~3, [56]), new(~4, [0]), new(~5, [8])],
+        [new(1, conversion)])
+        {
+            Safepoints = [new(0, []), new(1, [0]), new(4, [0, 8]), new(11, [0, 8]), new(12, [0, 8]), new(13, [8])]
+        }], 0)
+        {
+            TextLiterals = ["probe returned"], TextLayout = 0,
+            Layouts = [new(2, 2, []), HpirTextInputImports.Completion(), HpirTextInputImports.NumberProjection()],
+            Imports = [HpirTextInputImports.ReadLine(1), HpirTextInputImports.ParseNumber(2), HpirFutureImports.TryNumber(),
+                HpirScalarImports.OutputCall(HpirTextOutput.PrintLine), HpirTextInputImports.Demand(), HpirFutureImports.Demand(U64)]
+        };
+        using var wire = new MemoryStream();
+        HpirArtifact.WriteProduced(program, wire);
+        wire.Position = 0;
+        return HpirArtifact.ReadTrusted(wire);
+    }
+
     private static HpirProgram Build()
     {
         var entry = new HpirFunction("input", 48, U64, [],

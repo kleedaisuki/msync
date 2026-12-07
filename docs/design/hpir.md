@@ -524,6 +524,17 @@ nullable exact-root lane and a separate typed scalar lane; the ready case
 does not allocate a completion. Ordinary ready scalar instructions use
 neither lane nor the work dispatcher.
 
+`FutureTryNumber(cell, out)` is a non-observing physical probe for a
+producer-selected numeric specialization. A ready binary64 cell supplies its
+payload. A pending text-to-number projection can also supply a value when
+its input already contains published non-null guest text and the canonical
+Number parser succeeds. These cases write the caller's binary64 destination
+and return true. Every other case returns false without writing that
+destination. The probe never waits, polls a job, modifies the original cell,
+or reports a speculative parse error. On a miss, the original carrier still
+owns demand timing, identity, and diagnostics. In particular, this service
+does not redefine an existing lift's non-null dependency as a raw operand.
+
 When a scalar can really stay pending inside a finite union, the same
 completion travels in one extra exact-root lane alongside the existing
 tag and raw payload. The producer selects that capability on a specific

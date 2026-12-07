@@ -103,7 +103,7 @@ public static partial class HpirArtifact
         HpirService.Fail => import.Result == HpirWidth.Void
             && (import.Binding == (int)HpirFailure.RangeIndex ? import.Arguments is [HpirWidth.U64]
                 : (uint)import.Binding <= (uint)HpirFailure.RangeIndexStalled && import.Arguments.Length == 0),
-        HpirService.FutureLift or HpirService.FutureDemand or HpirService.ProcessStart
+        HpirService.FutureLift or HpirService.FutureDemand or HpirService.FutureTryNumber or HpirService.ProcessStart
             or HpirService.ProcessExit or HpirService.ProcessSuccess => HpirFutureImports.Valid(program, import),
         HpirService.ProcessSpawn or HpirService.ProcessControl => HpirProcessLibraryImports.Valid(program, import),
         HpirService.ProcessTextReady => (uint)import.Binding <= 1 && program.TextLayout >= 0

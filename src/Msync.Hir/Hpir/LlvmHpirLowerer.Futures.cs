@@ -73,6 +73,11 @@ public static partial class LlvmHpirLowerer
             _ => HpirProcessArgument.Invalid
         };
 
+        internal bool ProbesNumber(LlvmFunction target) => graph.ValueOperations.TryGetValue(target, out var binding)
+            && binding.Operation == LlvmRuntimeValueOperation.TryReadyNumber;
+
+        internal int TryNumberImport() => FutureImport(HpirFutureImports.TryNumber());
+
         internal bool ScalarDemand(LlvmFunction target) => graph.ValueOperations.TryGetValue(target, out var binding)
             && binding.Operation == LlvmRuntimeValueOperation.DemandBool;
 
@@ -440,7 +445,7 @@ public static partial class LlvmHpirLowerer
             if (user is not LlvmCallInstruction { CalledFunction: { } target } call) return false;
             if (UnionFlow(value, user) != FutureUnionUse.None) return true;
             if (geometry.IsCompletionVector(target)) return true;
-            if (geometry.SizeOnlyPack(call) || geometry.ScalarDemand(target) || geometry.TextFormatCall(call, out bool namedFormat) && !namedFormat) return true;
+            if (geometry.ProbesNumber(target) || geometry.SizeOnlyPack(call) || geometry.ScalarDemand(target) || geometry.TextFormatCall(call, out bool namedFormat) && !namedFormat) return true;
             if (geometry.CountedProducer(call) != HpirRangeBound.None && value == call.GetArgument(1)) return true;
             if (geometry.VectorWindow(call) != HpirRangeBound.None && value == call.GetArgument(1)
                 && geometry.SnapshotShape(call.GetArgument(0)) is not null) return true;
@@ -508,6 +513,11 @@ public static partial class LlvmHpirLowerer
                 EmitImportCall(call, import, [Location(handle)]);
                 return true;
             }
+            if (geometry.ProbesNumber(target))
+            {
+                ProbeNumber(call);
+                return true;
+            }
             if (geometry.ScalarDemand(target) && call.ArgumentCount == 1)
             {
                 LlvmValue condition = call.GetArgument(0);
@@ -536,6 +546,36 @@ public static partial class LlvmHpirLowerer
             HpirFutureInput right = call.ArgumentCount == 2 ? FutureInput(call.GetArgument(1)) : HpirFutureInput.Ready;
             EmitImportCall(call, geometry.LiftImport(operation, left, right), MakeLiftArguments(call));
             return true;
+        }
+
+        private int readyNumberProbes;
+
+        private void ProbeNumber(LlvmCallInstruction call)
+        {
+            ++readyNumberProbes;
+            LlvmValue value = call.GetArgument(0);
+            HpirFutureInput mode = FutureInput(value);
+            int success = LeafLocation(call, 0), raw = LeafLocation(call, geometry.FieldOffset(call.Type, 1));
+            if (mode == HpirFutureInput.Ready)
+            {
+                Copy(HpirWidth.U64, raw, Location(value), call.Source);
+                Add(new(HpirOp.ConstU8, success, Immediate: 1), call.Source);
+                return;
+            }
+            int join = -1;
+            if (mode == HpirFutureInput.Either)
+            {
+                Add(new(HpirOp.EqU64, success, Location(value), absentFuture), call.Source);
+                int conditional = CursorBranch(success, call.Source);
+                Copy(HpirWidth.U64, raw, Payload(value), call.Source);
+                join = code.Count;
+                Add(new(HpirOp.Jump), call.Source);
+                LinkCursorBranch(conditional, conditional + 1, code.Count);
+            }
+            int address = Reserve(8, 8);
+            Add(new(HpirOp.AddressOf, address, raw), call.Source);
+            EmitCall(call, ~geometry.TryNumberImport(), success, [Location(value), address], safepoint: false);
+            if (join >= 0) code[join] = code[join] with { A = code.Count };
         }
 
         private int[] MakeLiftArguments(LlvmCallInstruction call)

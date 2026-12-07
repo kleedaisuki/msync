@@ -9,6 +9,19 @@ namespace Msync.Runtime.Hpir;
 
 internal static unsafe partial class HpirExecutor
 {
+    private static void ProbeNumber(int function, int pc, HpirDiagnostics diagnostics, RuntimeProfile.HpirFunctionCensus? counts,
+        IReadOnlyList<int> arguments, byte* frame, int destination)
+    {
+        using RuntimeTimelineScope? trace = diagnostics.BeginNumberProbe(function, pc);
+        var outcome = HpirFuture.ProbeNumber(Read<nint>(frame, arguments[0]), out double value, out int units);
+        bool ready = outcome is HpirFuture.NumberProbe.Ready or HpirFuture.NumberProbe.ShortInteger or HpirFuture.NumberProbe.General;
+        if (ready) Unsafe.WriteUnaligned((void*)Read<nint>(frame, arguments[1]), value);
+        WriteBool(frame, destination, ready);
+        counts?.FutureNumberProbe(ready);
+        trace?.SetAttribute("probe.outcome", outcome.ToString());
+        trace?.SetMetric("probe.utf16_units", units);
+    }
+
     private static void InvokeFuture(HpirProgram program, ref HpirHeap? heap, ref HpirWork? work,
         HpirStack.Frame* active, HpirDiagnostics diagnostics, RuntimeProfile.HpirFunctionCensus? counts,
         int pc, HpirImport import, IReadOnlyList<int> arguments, byte* frame, int destination,

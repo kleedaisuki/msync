@@ -52,6 +52,9 @@ public static class HpirFutureImports
             mode == HpirFutureInput.Either ? [HpirWidth.U64, scalar] : [HpirWidth.U64]);
     }
 
+    // The second argument is a nonescaping binary64 destination, written only on success.
+    public static HpirImport TryNumber() => new(HpirService.FutureTryNumber, 0, HpirWidth.U8, [HpirWidth.U64, HpirWidth.U64]);
+
     public static HpirImport StartProcess(int layout, bool release, HpirProcessArgument[] argv)
     {
         if ((uint)layout > int.MaxValue >> 1) throw new ArgumentOutOfRangeException(nameof(layout));
@@ -89,6 +92,8 @@ public static class HpirFutureImports
                 return TryShape(operation, out int arity, out var width, out _) && ValidInputs(arity, left, right)
                     && import.Result == HpirWidth.U64 && IsLayout(program, layout, Lifted(operation))
                     && import.Arguments.AsSpan().SequenceEqual(LiftArguments(arity, width, left, right));
+            case HpirService.FutureTryNumber:
+                return import.Binding == 0 && import.Result == HpirWidth.U8 && import.Arguments is [HpirWidth.U64, HpirWidth.U64];
             case HpirService.FutureDemand:
                 if (!Scalar(import.Result)) return false;
                 return import.Binding switch

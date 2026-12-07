@@ -137,6 +137,7 @@ public static partial class LlvmHpirLowerer
             trace?.Metric("future.condition_demands", conditionDemands);
             ReportTextResults(trace);
             trace?.Metric("future.ready_demands_elided", readyDemands);
+            trace?.Metric("future.number_entry_probes", readyNumberProbes);
             trace?.Metric("calls.fixed_callable_sites", fixedCallableSites);
             RecordNumericRange(trace);
             ReportTransforms(trace);

@@ -11,6 +11,8 @@ if (args is ["session-dependency-test"]) { HpirSessionDependencyChecks.Run(); re
 if (args is ["session-origin-test"]) { HpirSessionOriginTableChecks.Run(); return; }
 if (args is ["session-reference-test"]) { HpirSessionReferenceChecks.Run(); return; }
 if (args is ["utf8-input-test"]) { Utf8TextInputChecks.Run(); return; }
+if (args is ["future-number-probe-test"]) { HpirTextInputChecks.CheckNumberProbe(); return; }
+if (args is ["llvm-future-number-probe-test"]) { HpirTextInputChecks.CheckNumberProbe(llvm: true); return; }
 if (args is ["future-test"]) { HpirFutureChecks.Run(); return; }
 if (args is ["future-lift-test"]) { HpirFutureLiftChecks.Run(); return; }
 if (args is ["llvm-future-lift-test"]) { HpirFutureLiftChecks.Run(llvm: true); return; }

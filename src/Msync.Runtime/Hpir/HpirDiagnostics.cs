@@ -101,6 +101,16 @@ internal readonly struct HpirDiagnostics(HpirProgram program, RuntimeProfile.Hpi
         return scope;
     }
 
+    internal RuntimeTimelineScope? BeginNumberProbe(int function, int instruction)
+    {
+        if (timeline is null) return null;
+        RuntimeTimelineScope scope = timeline.Begin("hpir.future.try_number");
+        Function(scope, function);
+        scope.SetSource(Source(function, instruction));
+        scope.SetMetric("instruction", instruction);
+        return scope;
+    }
+
     internal RuntimeTimelineScope? BeginRangePack(int function, int instruction, int segments, ulong length, int stride)
     {
         if (timeline is null) return null;

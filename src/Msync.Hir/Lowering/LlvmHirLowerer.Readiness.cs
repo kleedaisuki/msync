@@ -45,6 +45,7 @@ public static partial class LlvmHirLowerer
                 RecordFutureSignatures(flow);
                 flow.RecordFutureStorage();
                 SelectCompletionVectors(flow);
+                SelectReadyLoopVersions(flow);
             }
             else
                 trace?.Detail?.Metric("flow.ready_only", 1);

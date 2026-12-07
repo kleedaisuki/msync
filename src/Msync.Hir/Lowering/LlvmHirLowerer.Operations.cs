@@ -4,7 +4,7 @@ using Msync.Core.Native;
 
 namespace Msync.Hir;
 
-public enum LlvmRuntimeValueOperation : byte { SelectPath, Barrier, Acquire, ProcessCall, HasLayout, DemandBool, ProjectAddress, BindSessionCell, FailMember, SessionRangeItem, SessionSnapshot }
+public enum LlvmRuntimeValueOperation : byte { SelectPath, Barrier, Acquire, ProcessCall, HasLayout, DemandBool, ProjectAddress, BindSessionCell, FailMember, SessionRangeItem, SessionSnapshot, TryReadyNumber }
 public sealed record LlvmRuntimeValueBinding(LlvmRuntimeValueOperation Operation, int Mode = 0, string? Symbol = null)
 {
     public NativeProjection? Projection { get; init; }

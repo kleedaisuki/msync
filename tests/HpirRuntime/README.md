@@ -70,3 +70,12 @@ indirect-null raw operand that must remain unread on the pending Either branch.
 Actual node/dependency/raw-result and heap-object census must match. A real output
 effect synchronously cancels the next lift: its original source/PC is retained,
 with no published node or repeated output after cancellation.
+
+
+`future-number-probe-test` runs the serialized Number probe ABI on physical and
+x64 execution (`llvm-future-number-probe-test` selects LLVM explicitly). A
+gated line remains pending until stdout confirms the first probe returned.
+The second probe reads either a published text line or a materialized Number.
+The fixture checks bit-exact results including signed zero and NaN, untouched
+scratch on invalid/EOF/pending input, and the original projection operation
+tag and per-attempt telemetry outcome.
