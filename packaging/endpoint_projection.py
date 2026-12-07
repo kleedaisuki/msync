@@ -48,6 +48,23 @@ def run(binary: Path, directory: Path) -> None:
     invoke(binary, directory, "check", source.name)
     invoke(binary, directory, "compile", source.name, "-o", "projection.mso")
     invoke(binary, directory, "bind-ir", "projection.mso", "-o", "projection.mexe")
+    portable = (directory / "projection.mso").read_bytes()
+    assert portable.startswith(b"MSHPIR\x00\x08\x00")
+    prior = directory / "prior.mso"
+    prior.write_bytes(portable[:7] + b"\x07\x00" + portable[9:])
+    rejected: subprocess.CompletedProcess[bytes] = subprocess.run(
+        [binary, "--no-config", "run", prior.name],
+        cwd=directory,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    assert rejected.returncode == 1 and not rejected.stdout, rejected
+    assert (
+        b"E0401" in rejected.stderr
+        and b"Unsupported HPIR image format 7" in rejected.stderr
+    ), rejected.stderr
+    assert b"Recompile the source" in rejected.stderr, rejected.stderr
     assert not any((directory / name).exists() for name in EXPECTED)
     for entry in (source.name, "projection.mso", "projection.mexe"):
         invoke(binary, directory, "run", entry)
