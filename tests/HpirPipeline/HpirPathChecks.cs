@@ -62,6 +62,7 @@ internal static class HpirPathChecks
             $std::io::println((left == right) as String);
             $std::io::println((left != right) as String)
         };
+        report(./x, ./x);
         report(./x, "./x" as Path);
         report(./x, "x" as Path);
         report("./a/../x" as Path, ./x);
@@ -247,7 +248,8 @@ internal static class HpirPathChecks
         var execution = new ExecutionOptions(Output: output);
         using var machine = native ? HpirMachineImage.Compile(program) : null;
         _ = machine is null ? HpirExecutor.Run(program, execution) : HpirExecutor.RunMachineCandidate(machine, execution);
-        Require(output.ToString() == "./実際/report.txt\n./実際/report.txt\nliteral/../typed.txt\nliteral/../typed.txt\n",
+        string nativePath = Path.Join(".", "実際", "report.txt");
+        Require(output.ToString() == $"./実際/report.txt\n{nativePath}\nliteral/../typed.txt\nliteral/../typed.txt\n",
             $"Path or String O{level}: {output}");
     }
 
@@ -259,7 +261,9 @@ internal static class HpirPathChecks
         var execution = new ExecutionOptions(Output: output) { Profile = profile };
         using var machine = native ? HpirMachineImage.Compile(program, observe: true) : null;
         _ = machine is null ? HpirExecutor.Run(program, execution) : HpirExecutor.RunMachineCandidate(machine, execution);
-        Require(output.ToString() == "true\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\n",
+        // A joined Path acquires the native separator; a String cast keeps its literal spelling.
+        string joinedVsLiteral = OperatingSystem.IsWindows() ? "false\ntrue\n" : "true\nfalse\n";
+        Require(output.ToString() == $"true\nfalse\n{joinedVsLiteral}false\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\n",
             $"Lexical Path equality O{level}: {output}");
         var samples = profile.Drain();
         Require(samples.Any(sample => sample.Name == "vm.native" && sample.Attributes.GetValueOrDefault("native.name") == "path.Equal")
