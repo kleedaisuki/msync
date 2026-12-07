@@ -5,9 +5,9 @@
       "msync.compiler": {
         "type": "Project",
         "dependencies": {
-          "Msync.Core": "[0.9.9, )",
-          "Msync.Hir": "[0.9.9, )",
-          "Msync.Optimization": "[0.9.9, )"
+          "Msync.Core": "[0.9.10, )",
+          "Msync.Hir": "[0.9.10, )",
+          "Msync.Optimization": "[0.9.10, )"
         }
       },
       "msync.core": {
@@ -16,19 +16,19 @@
       "msync.hir": {
         "type": "Project",
         "dependencies": {
-          "Msync.Core": "[0.9.9, )"
+          "Msync.Core": "[0.9.10, )"
         }
       },
       "msync.optimization": {
         "type": "Project",
         "dependencies": {
-          "Msync.Core": "[0.9.9, )"
+          "Msync.Core": "[0.9.10, )"
         }
       },
       "msync.runtime": {
         "type": "Project",
         "dependencies": {
-          "Msync.Core": "[0.9.9, )"
+          "Msync.Core": "[0.9.10, )"
         }
       }
     },

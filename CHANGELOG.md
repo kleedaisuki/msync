@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.10
+
+- Execute eligible numeric loops on raw values after a non-observing readiness
+  check; preserve the original demand and diagnostic when a value is pending.
+- Reuse expensive successful file compilations across CLI starts, project editor
+  bindings on demand, and reduce GC indexing and SSH selection work.
+- Ship self-contained .NET 11 packages for Linux and Windows x86-64 and a
+  matching VS Code extension. See the [release notes](docs/releases/0.9.10.md)
+  for artifact compatibility and workload-specific measurements.
+
 ## 0.9.9
 
 - Restore full nanosecond modification times on Linux SSH downloads with .NET 11.
