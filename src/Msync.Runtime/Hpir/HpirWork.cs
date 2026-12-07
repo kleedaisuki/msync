@@ -222,6 +222,7 @@ internal sealed partial class HpirWork(CancellationToken executionToken, bool se
         ResetWorkFrontier();
         lifetime?.Dispose();
         lifetime = null;
+        CancellationToken caller = SessionWork ? submissionToken : executionToken;
         submissionToken = default;
         if (!keepSessionWork)
         {
@@ -239,6 +240,14 @@ internal sealed partial class HpirWork(CancellationToken executionToken, bool se
             trace?.SetMetric("work.session_input_waits", inputWaits);
             trace?.SetMetric("work.session_input_failures", inputFailures);
             trace?.SetMetric("work.session_input_cancellations", inputCancellations);
+        }
+        // Discarding an input cancels a child scope. Cancelling the caller
+        // while joining a transfer also cancels that scope, but must reach the CLI.
+        if (!abort && caller.IsCancellationRequested)
+        {
+            trace?.SetAttribute("work.cancellation_owner", SessionWork ? "submission" : "execution");
+            if (failures?.Exists(static error => error is OperationCanceledException) != true)
+                (failures ??= []).Add(new OperationCanceledException(caller));
         }
         Exception? failure = failures?.Count switch
         {

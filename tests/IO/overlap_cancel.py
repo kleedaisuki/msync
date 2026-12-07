@@ -90,8 +90,20 @@ def main() -> None:
         (root / "copy.msync").write_text(
             "./source -> ./source/target/.;\n", encoding="utf-8"
         )
+        trace = root / "cancel.jsonl"
         process = subprocess.Popen(
-            [str(binary), "--no-config", "run", "copy.msync"],
+            [
+                str(binary),
+                "--no-config",
+                "--color",
+                "never",
+                "--trace",
+                str(trace),
+                "--telemetry-level",
+                "diagnostics",
+                "run",
+                "copy.msync",
+            ],
             cwd=root,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -123,6 +135,27 @@ def main() -> None:
                 raise AssertionError(
                     f"Cancelled CLI exited {process.returncode}: {stdout!r}\n{stderr!r}"
                 )
+            if stdout or stderr.strip() != b"cancelled: operation cancelled":
+                raise AssertionError(
+                    f"Unexpected cancellation diagnostic: {stdout!r} {stderr!r}"
+                )
+            events = [
+                json.loads(line)
+                for line in trace.read_text(encoding="utf-8").splitlines()
+            ]
+            for operation in (
+                "hpir.effect.transfer",
+                "hpir.work.settle",
+                "hpir.execute",
+                "run",
+            ):
+                if not any(
+                    row["name"] == operation and row["status"] == "cancelled"
+                    for row in events
+                ):
+                    raise AssertionError(
+                        f"{operation} did not propagate the cancelled outcome"
+                    )
             if (target / "previous").read_bytes() != b"previous target\n" or (
                 target / "large.bin"
             ).exists():
@@ -135,6 +168,15 @@ def main() -> None:
                 raise AssertionError(
                     "Live-owner cleanup changed similarly named user data"
                 )
+            (source / "large.bin").write_bytes(b"retry payload\n")
+            subprocess.run(
+                [str(binary), "--no-config", "run", "copy.msync"],
+                cwd=root,
+                capture_output=True,
+                check=True,
+            )
+            if (target / "large.bin").read_bytes() != b"retry payload\n":
+                raise AssertionError("Retry did not publish the new payload")
             report = {
                 "retained_input_bytes_observed": progress,
                 "cancel_to_exit_ms": elapsed,
