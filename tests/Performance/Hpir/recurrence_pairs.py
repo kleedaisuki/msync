@@ -32,6 +32,17 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def cache_environment(env: Env, directory: Path) -> Env:
+    # Windows resolves its default cache through Known Folders, not XDG.
+    if sys.platform == "win32":
+        return {
+            **env,
+            "MSYNC_SOURCE_CACHE": str(directory / "source"),
+            "MSYNC_JIT_CACHE": str(directory / "llvm"),
+        }
+    return {**env, "XDG_CACHE_HOME": str(directory)}
+
+
 def measure(command: list[str], env: Env, stdin: bytes, oracle: Input) -> Sample:
     if sys.platform != "win32":
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -56,7 +67,7 @@ def benchmark(args: argparse.Namespace, cache: Path) -> dict[str, object]:
     env: Env = dict(os.environ)
     for name in ("MSYNC_JIT_CACHE", "MSYNC_JIT", "MSYNC_SOURCE_CACHE"):
         env.pop(name, None)
-    env["XDG_CACHE_HOME"] = str(cache)
+    env = cache_environment(env, cache)
     if args.cache == "off":
         env.update(MSYNC_SOURCE_CACHE="off", MSYNC_JIT_CACHE="off")
     source: Path = (HERE.parent / "NativeJit/recurrence.msync").relative_to(ROOT)
@@ -101,7 +112,7 @@ def benchmark(args: argparse.Namespace, cache: Path) -> dict[str, object]:
         if args.cache == "cold":
             with tempfile.TemporaryDirectory(dir=cache) as empty:
                 return measure(
-                    commands[arm], {**env, "XDG_CACHE_HOME": empty}, stdin, oracle
+                    commands[arm], cache_environment(env, Path(empty)), stdin, oracle
                 )
         return measure(commands[arm], env, stdin, oracle)
 
